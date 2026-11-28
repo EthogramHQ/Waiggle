@@ -19,7 +19,7 @@
 // 6. un flux muet, sans fin ni erreur (un téléphone qui change de réseau garde une connexion morte),
 //    est tenu pour coupé après deux battements sans rien recevoir : il est fermé puis rouvert comme
 //    en 5, avec son rattrapage. Sans cette garde, l'appli croyait le flux ouvert : plus aucun signal,
-//    et le repli d'une minute restait éteint jusqu'au retour au premier plan (retour de Louis du
+//    et le repli d'une minute restait éteint jusqu'au retour au premier plan (retour du
 //    28/11/2026, sur téléphone) ;
 // 7. `replaced` : le membre a ouvert un sixième flux ailleurs, le serveur ferme celui-ci. Elle ne le
 //    rouvre qu'au retour au premier plan : sinon deux appareils se chasseraient l'un l'autre en

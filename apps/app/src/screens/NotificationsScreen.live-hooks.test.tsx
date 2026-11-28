@@ -1,4 +1,4 @@
-// L'Activité ouverte en temps réel, avec les vrais hooks (R21, retour de Louis du 28/11/2026 : sur
+// L'Activité ouverte en temps réel, avec les vrais hooks (R21, retour du 28/11/2026 : sur
 // téléphone, une seconde réponse arrivée pendant la lecture n'a montré aucun bouton). Le test de
 // `NotificationsScreen.live.test.tsx` simule les hooks ; celui-ci garde le vrai enchaînement : la
 // page lue, « vu » qui remet la cloche à zéro, le signal `me:notifications` qui la fait relire,

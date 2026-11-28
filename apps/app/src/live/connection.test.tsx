@@ -12,7 +12,7 @@
 //   toutes les minutes (le « repli »). Tant que le flux est ouvert, ces relectures se taisent.
 // Et un cas où le flux semble là mais ne l'est plus : un téléphone qui change de réseau garde une
 // connexion morte, sans erreur ni fin, d'où plus rien n'arrive. Le serveur écrit au moins un
-// `: ping` toutes les 20 s : un flux muet bien plus longtemps est rouvert (retour de Louis du
+// `: ping` toutes les 20 s : un flux muet bien plus longtemps est rouvert (retour du
 // 28/11/2026, l'Activité ouverte sur téléphone ne voyait plus rien arriver).
 //
 // L'interface attendue (src/live/) :
