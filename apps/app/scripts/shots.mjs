@@ -4019,14 +4019,25 @@ const fillVisitorReport = async (page) => {
 }
 // R20 : la feuille « Ton retour », ouverte par la Goutte (son nom dit les missions à faire), puis
 // remplie comme une Éclaireuse : un bug gênant, raconté ; une capture choisie dans les fichiers.
+// La Goutte grandit en tombant à sa place (ressort « goutte ») : Playwright la trouvait parfois
+// jamais « stable » pendant 30 s (1 capture sur 6 en local, 28/11/2026). Son centre ne bouge pas
+// pendant l'arrivée : le clic forcé y tombe toujours.
 const openScoutSheet = async (page) => {
-  await page.getByRole('button', { name: /^Faire un retour sur / }).click()
+  await page.getByRole('button', { name: /^Faire un retour sur / }).click({ force: true })
   await page.getByRole('dialog', { name: fr.scout.sheet.title }).waitFor()
 }
+// La feuille ignore les tapes de ses 600 premières ms (`guardTaps`) : une sorte cliquée trop tôt
+// restait vide, « Envoyer » ne partait pas et « retour-envoye » rougissait la CI (28/11/2026).
+// Chaque choix est donc tapé jusqu'à être coché.
 const fillScoutReport = async (page) => {
   const sheet = page.getByRole('dialog', { name: fr.scout.sheet.title })
-  await sheet.getByRole('radio', { name: fr.scout.kinds.bug, exact: true }).click()
-  await sheet.getByRole('radio', { name: fr.scout.severities.annoying, exact: true }).click()
+  const choose = (name) =>
+    pressUntil(
+      sheet.getByRole('radio', { name, exact: true }),
+      sheet.getByRole('radio', { name, exact: true, checked: true }),
+    )
+  await choose(fr.scout.kinds.bug)
+  await choose(fr.scout.severities.annoying)
   await sheet
     .getByRole('textbox', { name: fr.scout.sheet.text })
     .fill('Le bouton Publier se cache derrière le clavier quand j’écris la description.')
@@ -5814,7 +5825,14 @@ const pages = [
     prepare: async (page) => {
       await openScoutSheet(page)
       await fillScoutReport(page)
-      await page.getByRole('dialog').getByRole('button', { name: fr.scout.sheet.send }).click()
+      // L'envoi doit partir (la demande POST) avant d'attendre le toast : un échec dit lequel manque.
+      await Promise.all([
+        page.waitForRequest(
+          (request) =>
+            request.method() === 'POST' && request.url().endsWith('/v1/me/scout/reports'),
+        ),
+        page.getByRole('dialog').getByRole('button', { name: fr.scout.sheet.send }).click(),
+      ])
       await page.getByText(fr.scout.sheet.sent).first().waitFor()
     },
   },
