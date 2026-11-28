@@ -5825,14 +5825,27 @@ const pages = [
     prepare: async (page) => {
       await openScoutSheet(page)
       await fillScoutReport(page)
-      // L'envoi doit partir (la demande POST) avant d'attendre le toast : un échec dit lequel manque.
-      await Promise.all([
-        page.waitForRequest(
-          (request) =>
-            request.method() === 'POST' && request.url().endsWith('/v1/me/scout/reports'),
-        ),
-        page.getByRole('dialog').getByRole('button', { name: fr.scout.sheet.send }).click(),
-      ])
+      // « Envoyer » aussi pouvait avaler sa tape (1 essai sur 6 en local, 28/11/2026) : retapé
+      // jusqu'à voir partir la demande POST (six essais au plus ; la feuille n'envoie qu'une fois,
+      // `inFlight`), puis le toast. Un échec dit lequel des deux manque.
+      const send = page.getByRole('dialog').getByRole('button', { name: fr.scout.sheet.send })
+      for (let attempt = 1; ; attempt++) {
+        // Résolue en vrai ou faux tout de suite : un délai écoulé pendant le clic ne laisse pas de
+        // rejet sans prise.
+        const posted = page
+          .waitForRequest(
+            (request) =>
+              request.method() === 'POST' && request.url().endsWith('/v1/me/scout/reports'),
+            { timeout: 1500 },
+          )
+          .then(
+            () => true,
+            () => false,
+          )
+        await send.click()
+        if (await posted) break
+        if (attempt >= 6) throw new Error('retour-envoye : « Envoyer » n’a envoyé aucune demande')
+      }
       await page.getByText(fr.scout.sheet.sent).first().waitFor()
     },
   },
