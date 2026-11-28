@@ -16,7 +16,12 @@
 // 5. le flux fini (redémarrage du serveur, métro), elle le rouvre seule : après 1 s, puis de plus
 //    en plus tard, jusqu'à 30 s, au hasard (sinon tous les appareils reviendraient à la même seconde
 //    sur un serveur qui redémarre) ;
-// 6. `replaced` : le membre a ouvert un sixième flux ailleurs, le serveur ferme celui-ci. Elle ne le
+// 6. un flux muet, sans fin ni erreur (un téléphone qui change de réseau garde une connexion morte),
+//    est tenu pour coupé après deux battements sans rien recevoir : il est fermé puis rouvert comme
+//    en 5, avec son rattrapage. Sans cette garde, l'appli croyait le flux ouvert : plus aucun signal,
+//    et le repli d'une minute restait éteint jusqu'au retour au premier plan (retour de Louis du
+//    28/11/2026, sur téléphone) ;
+// 7. `replaced` : le membre a ouvert un sixième flux ailleurs, le serveur ferme celui-ci. Elle ne le
 //    rouvre qu'au retour au premier plan : sinon deux appareils se chasseraient l'un l'autre en
 //    boucle.
 // Elle dit aussi au repli (fallback.ts) si le flux couvre le membre ; sinon, la cloche, le Fil et
@@ -25,7 +30,7 @@
 // L'interface :
 //   useLiveConnection(): void   monté une seule fois, à la racine de l'appli (app/_layout.tsx, par
 //                               `LiveConnection`) ; ne fait rien pour un visiteur.
-import type { LiveTopic } from '@ruche/contracts'
+import { LIVE_PING_MS, type LiveTopic } from '@ruche/contracts'
 import { focusManager, type QueryClient, useQueryClient } from '@tanstack/react-query'
 import { fetch as expoFetch } from 'expo/fetch'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
@@ -46,6 +51,11 @@ const TOPICS_GROUP_MS = 300
 const TOPICS_RETRY_MS = 5_000
 /** Trois échecs de suite : le flux ne couvre plus le membre, le repli reprend (fallback.ts). */
 const FAILURES_BEFORE_FALLBACK = 3
+/**
+ * Le plus long silence permis : le serveur écrit au moins un `: ping` toutes les `LIVE_PING_MS`
+ * (20 s). Deux battements manqués, plus une marge pour un réseau lent, et le flux est tenu pour mort.
+ */
+const STALL_MS = 2 * LIVE_PING_MS + 5_000
 /** Le plus long délai avant de rouvrir le flux. */
 const MAX_RETRY_MS = 30_000
 
@@ -148,6 +158,15 @@ const startLive = (queryClient: QueryClient, catchUpFirst: boolean): (() => void
     controller = current
     let greeted = false
     let replaced = false
+    // La garde du silence : relancée à chaque morceau reçu (un signal, un ping), elle ferme le flux
+    // qui se tait plus de `STALL_MS`. Elle part dès l'ouverture : une réponse qui ne vient jamais
+    // est muette elle aussi.
+    let stall: ReturnType<typeof setTimeout> | undefined
+    const watch = () => {
+      clearTimeout(stall)
+      stall = setTimeout(() => current.abort(), STALL_MS)
+    }
+    watch()
     try {
       const response = await openStream(current.signal)
       if (!response.ok || response.body === null) {
@@ -163,6 +182,7 @@ const startLive = (queryClient: QueryClient, catchUpFirst: boolean): (() => void
       while (!stopped && !replaced) {
         const { done, value } = await reader.read()
         if (done) break
+        watch()
         for (const message of parse(decoder.decode(value, { stream: true }))) {
           if (message.type === 'hello') {
             greeted = true
@@ -185,6 +205,7 @@ const startLive = (queryClient: QueryClient, catchUpFirst: boolean): (() => void
     } catch {
       // Pas de réseau, un refus, ou la fermeture voulue (`abort`) : la suite le dit.
     }
+    clearTimeout(stall)
     if (controller === current) controller = null
     connectionId = null
     clearTimeout(topicsTimer)
