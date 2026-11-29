@@ -34,7 +34,7 @@ describe('FilterPills while its choices are being read', () => {
   it('lets “All” be pressed already', async () => {
     const onChange = jest.fn()
     await waiting({ value: 'animals', onChange })
-    fireEvent.press(screen.getByRole('radio', { name: 'Toutes', checked: false }))
+    await fireEvent.press(screen.getByRole('radio', { name: 'Toutes', checked: false }))
     expect(onChange).toHaveBeenCalledWith(null)
   })
 

@@ -35,7 +35,7 @@ describe('HoneyDrop', () => {
   it('calls onPress when touched', async () => {
     const { onPress, onLongPress } = await renderDrop()
 
-    fireEvent.press(screen.getByRole('button', { name: LABEL }))
+    await fireEvent.press(screen.getByRole('button', { name: LABEL }))
 
     expect(onPress).toHaveBeenCalledTimes(1)
     expect(onLongPress).not.toHaveBeenCalled()
@@ -44,7 +44,7 @@ describe('HoneyDrop', () => {
   it('calls onLongPress on a long press, and not onPress', async () => {
     const { onPress, onLongPress } = await renderDrop()
 
-    fireEvent(screen.getByRole('button', { name: LABEL }), 'longPress')
+    await fireEvent(screen.getByRole('button', { name: LABEL }), 'longPress')
 
     expect(onLongPress).toHaveBeenCalledTimes(1)
     expect(onPress).not.toHaveBeenCalled()
@@ -92,7 +92,7 @@ describe('HoneyDrop', () => {
     it('calls onUnfold when the tab is touched, and not onPress', async () => {
       const { onPress, onUnfold } = await renderDrop({ folded: true })
 
-      fireEvent.press(screen.getByRole('button', { name: UNFOLD }))
+      await fireEvent.press(screen.getByRole('button', { name: UNFOLD }))
 
       expect(onUnfold).toHaveBeenCalledTimes(1)
       expect(onPress).not.toHaveBeenCalled()

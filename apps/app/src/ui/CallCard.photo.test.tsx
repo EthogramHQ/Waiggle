@@ -68,7 +68,7 @@ describe('CallCard photo', () => {
     await render({ width: 1600, height: 900 })
 
     await act(async () => {
-      fireEvent.press(open())
+      await fireEvent.press(open())
     })
 
     const images = imagesOf()
