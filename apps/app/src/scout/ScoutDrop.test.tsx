@@ -157,7 +157,7 @@ describe('ScoutDrop', () => {
   it('opens the sheet « Ton retour » with the screen it was on', async () => {
     await renderOn('/projects/42')
 
-    fireEvent.press(await screen.findByRole('button', { name: DROP }))
+    await fireEvent.press(await screen.findByRole('button', { name: DROP }))
 
     expect(visited(mockPush, mockNavigate)).toEqual(['/scout-report?from=/projects/42'])
   })
@@ -165,7 +165,7 @@ describe('ScoutDrop', () => {
   it('opens the sheet with the screen address without its parameters', async () => {
     await renderOn('/projects/42?comment=9#top')
 
-    fireEvent.press(await screen.findByRole('button', { name: DROP }))
+    await fireEvent.press(await screen.findByRole('button', { name: DROP }))
 
     expect(visited(mockPush, mockNavigate)).toEqual(['/scout-report?from=/projects/42'])
   })

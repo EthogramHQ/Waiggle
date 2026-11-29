@@ -101,7 +101,7 @@ describe('the open Activity in real time, with its real hooks', () => {
       later,
     )
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: fresh(1) }))
+      await fireEvent.press(screen.getByRole('button', { name: fresh(1) }))
     })
     await act(async () => {})
     expect(pageReads).toBe(2)

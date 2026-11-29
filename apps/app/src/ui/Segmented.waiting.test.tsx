@@ -46,9 +46,9 @@ describe('Segmented choices that wait for their count', () => {
   it('ignores a tap on a waiting choice, and still lets the checked one be pressed', async () => {
     const onChange = jest.fn()
     await waitingTabs(onChange)
-    fireEvent.press(screen.getByRole('radio', { name: 'Projets' }))
+    await fireEvent.press(screen.getByRole('radio', { name: 'Projets' }))
     expect(onChange).not.toHaveBeenCalled()
-    fireEvent.press(screen.getByRole('radio', { name: 'Tout' }))
+    await fireEvent.press(screen.getByRole('radio', { name: 'Tout' }))
     expect(onChange).toHaveBeenCalledWith('all')
   })
 
@@ -65,8 +65,8 @@ describe('Segmented choices that wait for their count', () => {
     await waitingTabs(onChange)
     const all = screen.getByRole('radio', { name: 'Tout' })
     const preventDefault = jest.fn()
-    fireEvent(all, 'keyDown', { key: 'ArrowRight', preventDefault })
-    fireEvent(all, 'keyDown', { key: 'ArrowLeft', preventDefault })
+    await fireEvent(all, 'keyDown', { key: 'ArrowRight', preventDefault })
+    await fireEvent(all, 'keyDown', { key: 'ArrowLeft', preventDefault })
     // Tous les voisins attendent : rien ne se choisit, et la page ne défile pas.
     expect(onChange).not.toHaveBeenCalled()
     expect(preventDefault).toHaveBeenCalledTimes(2)

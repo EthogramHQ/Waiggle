@@ -124,7 +124,7 @@ const scroll = async (y: number) => {
   visit(screen.root as unknown as Node)
   if (!found) throw new Error('No scrolling view')
   await act(async () => {
-    fireEvent.scroll(found as never, {
+    await fireEvent.scroll(found as never, {
       nativeEvent: {
         contentOffset: { x: 0, y },
         layoutMeasurement: { width: 390, height: 844 },

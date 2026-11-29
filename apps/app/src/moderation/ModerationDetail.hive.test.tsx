@@ -146,7 +146,7 @@ describe('ModerationDetail of a reported hive', () => {
     expect(
       screen.getByRole('header', { name: fr.t(($) => $.moderation.detail.hiveName) }),
     ).toBeTruthy()
-    fireEvent.press(screen.getByRole('button', { name: /^Rétablir/ }))
+    await fireEvent.press(screen.getByRole('button', { name: /^Rétablir/ }))
     expect(restore).toHaveBeenCalledTimes(1)
   })
 })

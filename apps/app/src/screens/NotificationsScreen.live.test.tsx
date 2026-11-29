@@ -113,7 +113,7 @@ describe('the open Activity in real time', () => {
     await bellCounts(2, rerender)
 
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: fresh(2) }))
+      await fireEvent.press(screen.getByRole('button', { name: fresh(2) }))
     })
     expect(refetch).toHaveBeenCalledTimes(1)
 

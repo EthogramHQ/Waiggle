@@ -62,7 +62,9 @@ describe('MessageBubble capture', () => {
 
     await act(async () => {
       // L'évènement natif d'expo-image : les dimensions de l'image chargée.
-      fireEvent(image as never, 'load', { nativeEvent: { source: { width: 390, height: 844 } } })
+      await fireEvent(image as never, 'load', {
+        nativeEvent: { source: { width: 390, height: 844 } },
+      })
     })
 
     expect(boxOf().aspectRatio).toBeCloseTo(390 / 844)
@@ -74,7 +76,7 @@ describe('MessageBubble capture', () => {
     expect(imagesOf()).toHaveLength(1)
 
     await act(async () => {
-      fireEvent.press(open())
+      await fireEvent.press(open())
     })
 
     // La visionneuse : l'image entière (contain), en mémoire seulement, et « Fermer ».
@@ -85,7 +87,7 @@ describe('MessageBubble capture', () => {
     // « Fermer » ignore les tapes des 600 premières ms (la seconde tape d'une double tape).
     await passTapGuard()
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: fr.t(($) => $.common.close) }))
+      await fireEvent.press(screen.getByRole('button', { name: fr.t(($) => $.common.close) }))
     })
     expect(imagesOf()).toHaveLength(1)
   })

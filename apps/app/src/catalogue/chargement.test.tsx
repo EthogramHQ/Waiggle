@@ -23,7 +23,7 @@ describe('LoadingCatalogue', () => {
 
     const [arrive] = screen.getAllByRole('button', { name: 'Faire arriver le contenu' })
     if (!arrive) throw new Error('no Reveal example')
-    fireEvent.press(arrive)
+    await fireEvent.press(arrive)
 
     expect(await screen.findByText(/^Le contenu arrivé/)).toBeTruthy()
     // Le même bouton propose de recommencer ; l'exemple de l'autre thème attend toujours.
