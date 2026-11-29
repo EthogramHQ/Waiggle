@@ -10,6 +10,10 @@
 //   il ne se rouvre qu'au retour au premier plan (sinon deux appareils se fermeraient en boucle) ;
 // - trois échecs de suite (réseau d'entreprise, coupure longue) : l'appli relit comme avant R21,
 //   toutes les minutes (le « repli »). Tant que le flux est ouvert, ces relectures se taisent.
+// Et un cas où le flux semble là mais ne l'est plus : un téléphone qui change de réseau garde une
+// connexion morte, sans erreur ni fin, d'où plus rien n'arrive. Le serveur écrit au moins un
+// `: ping` toutes les 20 s : un flux muet bien plus longtemps est rouvert (retour du
+// 28/11/2026, l'Activité ouverte sur téléphone ne voyait plus rien arriver).
 //
 // L'interface attendue (src/live/) :
 //   useLiveConnection(): void       monté une fois, dans la mise en page des membres ; « connecté »
@@ -19,7 +23,7 @@
 //   useLiveTopic(topic | null): void  (topics.ts) un écran déclare un sujet tant qu'il est monté.
 // Le flux est lu par `fetch` en flux (`expo/fetch` sur téléphone) : ici, un faux `fetch` qui rend
 // un `ReadableStream` que le test remplit.
-import { LIVE_EVENT_NAMES } from '@ruche/contracts'
+import { LIVE_EVENT_NAMES, LIVE_PING_MS } from '@ruche/contracts'
 import { focusManager, useQuery } from '@tanstack/react-query'
 import { act } from '@testing-library/react-native'
 import { commentsQueryKey } from '../comments/api'
@@ -403,6 +407,44 @@ describe('signals and catching up', () => {
 
     // Après 1 s, puis de plus en plus tard, jusqu'à 30 s au plus : le premier essai vient vite.
     await untilOpened(2)
+  })
+})
+
+// --- Un flux devenu muet -----------------------------------------------------------------------
+
+describe('a stream gone silent (a phone that changed networks)', () => {
+  const ping = ': ping\n\n'
+
+  it('keeps a stream that receives its pings', async () => {
+    await renderWithProviders(<Layout />)
+    await untilOpened(1)
+    await say(helloOf(ids[0] as string))
+
+    for (let beat = 0; beat < 6; beat++) {
+      await wait(LIVE_PING_MS)
+      await say(ping)
+    }
+
+    expect(liveOpens()).toBe(1)
+    expect(streams[0]?.closed()).toBe(false)
+  })
+
+  it('reopens a stream that stays silent past two pings, and catches up the bell', async () => {
+    await renderWithProviders(<Layout />)
+    await untilOpened(1)
+    await say(helloOf(ids[0] as string))
+    await wait(300)
+    const bell = unreadReads
+
+    // Plus rien n'arrive, ni signal ni ping, et la connexion ne finit pas d'elle-même.
+    await wait(3 * LIVE_PING_MS)
+
+    expect(streams[0]?.closed()).toBe(true)
+    await untilOpened(2)
+    await say(helloOf(ids[1] as string))
+    await wait(1000)
+    // Le rattrapage d'une reconnexion : la cloche relue, le bouton de l'Activité peut paraître.
+    expect(unreadReads).toBe(bell + 1)
   })
 })
 
