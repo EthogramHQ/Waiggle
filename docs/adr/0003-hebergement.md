@@ -3,7 +3,8 @@
 - Statut : accepté
 - Date : 2026-10-13
 - Mis à jour : le 23/10/2026, le domaine principal devient waiggle.com (ADR 0006) ; le 21/11/2026,
-  le déploiement part aussi de vps-dev, dès la fusion par Louis (ADR 0007, point 6)
+  le déploiement part aussi de vps-dev, dès la fusion par Louis (ADR 0007, point 6) ; le
+  09/12/2026, un service tiers isolé partage le VPS (Conséquences)
 
 ## Contexte
 
@@ -104,3 +105,8 @@ confort.
   Une copie chiffrée sur le PC a été écrite (ADR 0004, retirée, pull request #11), puis
   abandonnée au profit de la sauvegarde hebdomadaire de Hostinger.
 - Le serveur n'a pas de surveillance automatique (disponibilité, disque). C'est à ajouter.
+- Depuis le 09/12/2026, le VPS héberge aussi un service tiers, isolé de Waiggle : son propre compte
+  et son propre Docker sans droits de root, aucun port ouvert (un tunnel sortant de Cloudflare),
+  des ressources limitées (`docs/ops/serveur.md`, « Le service tiers »). Le point 1 reste vrai pour
+  Waiggle : seuls 22, 80 et 443 sont ouverts. Mais `bootstrap.sh` et les sauvegardes l'ignorent :
+  une réinstallation du VPS ne le referait pas, et un redémarrage coupe les deux.

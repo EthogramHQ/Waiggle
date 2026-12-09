@@ -18,6 +18,8 @@ Internet ──443──▶ web (Caddy + appli construite) ─┬─ waiggle.com
 | Hébergeur | Hostinger, VPS KVM 2 (2 processeurs, 8 Go de mémoire), à Paris |
 | Système | Debian 13, compte d'administration `louis` (root fermé) |
 | Domaines | waiggle.com (appli), api.waiggle.com (API), www.waiggle.com (renvoie vers waiggle.com) ; anciens : waiggle.io, www.waiggle.io et api.waiggle.io redirigent (ADR 0006) ; waiggle.fr redirigé par Hostinger |
+| DNS de waiggle.com | Cloudflare depuis le 09/12/2026 (le domaine reste enregistré chez Hostinger) ; les noms de Waiggle en « DNS only » (partie 3, étape 2) |
+| À côté de Waiggle | depuis le 09/12/2026, un service tiers isolé, sur un sous-domaine de waiggle.com (partie 4 : « Le service tiers ») |
 | Images | `ghcr.io/ethogramhq/waiggle-api` et `waiggle-web`, publiées par la CI après chaque fusion sur main |
 | Dossier de l'appli | `/srv/ruche` : `repo/` (copie du dépôt), `secrets.env`, `deployed.env`, `backups/`, `waiggle-deploy-force/` (journaux du déploiement de nuit) |
 | E-mails | Scaleway Transactional Email (compte), expéditeur `no-reply@waiggle.com` ; Brevo réservé au marketing (ADR 0005) |
@@ -185,8 +187,23 @@ de hPanel : `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
 - **Pare-feu de hPanel** (ou le connecteur Hostinger, avec l'accord de Louis) : il n'autorise que
   22/tcp, 80/tcp, 443/tcp et 443/udp. Il s'ajoute au pare-feu du serveur lui-même. Deux couches
   valent mieux qu'une.
-- **DNS de waiggle.com** (hPanel, rubrique « DNS ») : supprime les enregistrements « parking » de
-  Hostinger pour `@` et `www`, puis ajoute :
+- **DNS de waiggle.com** : depuis le 09/12/2026, ses serveurs de noms sont ceux de Cloudflare ; ses
+  enregistrements se gèrent donc dans le tableau de bord de Cloudflare (avant : hPanel, rubrique
+  « DNS »). Le domaine, lui, reste enregistré chez Hostinger. Les noms de Waiggle (`@`, `www`,
+  `api`, `mta-sts`) restent en **« DNS only »** (nuage gris), jamais derrière le proxy de
+  Cloudflare :
+  - Caddy passe à l'API l'adresse de la connexion (`X-Real-IP`). Derrière le proxy, ce serait
+    celle d'un serveur de Cloudflare : les quotas par adresse (connexion, visiteurs, signalements)
+    mélangeraient des membres sans lien et ne viseraient plus un attaquant ;
+  - le proxy voit tout le trafic, cookies compris : Cloudflare deviendrait un sous-traitant, absent
+    du registre des traitements (`docs/legal/`) et de la page Confidentialité.
+
+  Passer un nom de Waiggle par le proxy demande donc une tranche (Caddy, pare-feu, registre).
+  Un changement d'hébergeur DNS se vérifie enregistrement par enregistrement : au passage chez
+  Cloudflare, `_mta-sts` manquait.
+
+  Pour un nouveau domaine : supprime les enregistrements « parking » de Hostinger pour `@` et
+  `www`, puis ajoute :
 
   | Type | Nom | Valeur |
   | --- | --- | --- |
@@ -202,6 +219,12 @@ de hPanel : `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
   | TXT | `_mta-sts` | `v=STSv1; id=AAAAMMJJ01` (plus bas) |
   | TXT | `_smtp._tls` | `v=TLSRPTv1; rua=mailto:contact@waiggle.com` (plus bas) |
   | … | … | MX, DKIM (`hostingermail-a/b/c`), `autodiscover` et `autoconfig` de la boîte Hostinger ; plus tard, pour le marketing, ceux de Brevo (`news.waiggle.com`) |
+
+  Le CAA de `waiggle.com` nomme aujourd'hui d'autres autorités à côté de Let's Encrypt :
+  Cloudflare ajoute les siennes, sans les montrer dans le tableau de bord, pour les certificats
+  qu'il délivre aux noms passés par son proxy (comme celui du service tiers, partie 4). Les
+  certificats de Waiggle
+  restent ceux de Let's Encrypt, obtenus par Caddy.
 
   **Les anciens domaines** (`waiggle.io`, `waiggle.fr`) gardent leurs A et AAAA (ou la
   redirection de Hostinger), et annoncent qu'ils n'envoient aucun e-mail, pour qu'on ne puisse pas
@@ -227,7 +250,7 @@ de hPanel : `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
 
   On n'est passé de `p=none` à `p=quarantine` qu'une fois que les en-têtes d'un vrai e-mail de
   Waiggle montraient SPF, DKIM et DMARC à `pass`. Prochaine marche possible : `p=reject`, avec la
-  même vérification. Changer l'enregistrement est une action de Louis, dans hPanel.
+  même vérification. Changer l'enregistrement est une action de Louis, dans Cloudflare.
 
 - **MTA-STS et TLS-RPT** (audit de sécurité du 7/11/2026) : les e-mails reçus à `contact@waiggle.com`
   voyagent d'un serveur de messagerie à l'autre. Sans règle, un intermédiaire peut retirer le
@@ -244,12 +267,15 @@ de hPanel : `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
     pas son certificat) ; puis, une fois la politique lisible en ligne, `TXT` `_mta-sts` =
     `v=STSv1; id=<date du jour, AAAAMMJJ01>` et `TXT` `_smtp._tls` =
     `v=TLSRPTv1; rua=mailto:contact@waiggle.com`. L'`id` change à chaque modification du fichier :
-    c'est lui qui dit aux messageries de relire la politique.
+    c'est lui qui dit aux messageries de relire la politique. Aujourd'hui : `id=2026120901`, reposé
+    le 09/12/2026 après le passage chez Cloudflare.
   - Si Hostinger change ses serveurs MX, mettre à jour le fichier avant tout.
 - **CAA de `waiggle.fr`** : comme `waiggle.com` et `waiggle.io`, `CAA` `@` =
   `0 issue "letsencrypt.org"` (seul Let's Encrypt peut délivrer un certificat ; la redirection de
   Hostinger en a un de Let's Encrypt). **DNSSEC** (signature des réponses DNS, contre une
-  falsification) s'active dans hPanel pour chaque domaine.
+  falsification) s'active dans hPanel pour chaque domaine. Pour `waiggle.com`, elle s'active
+  désormais dans Cloudflare, qui donne l'enregistrement DS à poser chez Hostinger (pas encore fait
+  le 09/12/2026).
 
 Les changements DNS mettent de quelques minutes à quelques heures à se propager. C'est pour ça
 qu'on les fait tôt : ils se propagent pendant les étapes suivantes.
@@ -963,6 +989,28 @@ correctif de 14 jours au plus. Un avis **haut ou critique qui nous touche** n'at
 
 `ssh waiggle 'df -h / && docker system df'`. Après chaque déploiement, `deploy.sh` supprime les
 images inutilisées depuis plus d'une semaine.
+
+### Le service tiers
+
+Depuis le 09/12/2026, le VPS héberge aussi le projet d'un proche de Louis, sur un sous-domaine de
+waiggle.com. Il est isolé de Waiggle :
+
+- il a son propre compte système et son propre Docker, « rootless » : lancé sans les droits de
+  root, sous ce compte. Il ne voit ni les conteneurs, ni les volumes, ni les réseaux de Waiggle ;
+- il n'ouvre aucun port : il est joint par un tunnel sortant de Cloudflare, derrière la page de
+  connexion de Cloudflare (Access). Il ne passe ni par Caddy ni par le pare-feu ;
+- il est limité à 0,75 processeur et 640 Mo de mémoire ;
+- sa procédure, ses scripts et ses sauvegardes vivent hors de ce dépôt.
+
+Ce que cela change pour Waiggle :
+
+- `docker`, et donc `deploy.sh`, `backup.sh` et `docker system df`, ne parlent qu'au Docker de
+  Waiggle : le service tiers n'y apparaît pas, et le nettoyage des images ne le touche pas ;
+- `bootstrap.sh`, `backup.sh` et `restore.sh` l'ignorent : une réinstallation du VPS ne le referait
+  pas, une restauration de Waiggle ne le restaure pas ;
+- un redémarrage du serveur (correctifs de 4 h, ou à la main) coupe les deux. Les mises à jour du
+  système (`apt-get upgrade`) touchent aussi son Docker ;
+- ses opérations ne touchent jamais `/srv/ruche`, Caddy, PostgreSQL, le pare-feu ni SSH.
 
 ## 5. En cas de problème
 
