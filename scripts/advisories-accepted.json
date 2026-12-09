@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "ghsa": "GHSA-p8x9-v595-qp53",
+    "package": "pg-boss",
+    "reason": "Ne nous touche pas (jugé le 09/12/2026) : l'injection passe par des chaînes des options de createQueue() ; l'API ne l'appelle que dans planTasks (apps/api/src/jobs/scheduler.ts), avec des noms de files écrits dans le code (tasks) et des options constantes (queueOptions), jamais une donnée d'un membre. Le correctif (12.40.1, et 12.41.0 pour GHSA-hv8m-hv26-jwwv, moyen) arrive par la montée ordinaire de Renovate.",
+    "until": "2026-12-21"
+  }
+]
