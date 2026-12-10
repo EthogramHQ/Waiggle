@@ -171,6 +171,10 @@ le PC de Louis, par `ssh waiggle`.
 
   Rien ne se modifie à la main sur le serveur, sauf `secrets.env`. Un changement passe par une
   pull request, puis par un déploiement.
+
+  Ces règles valent pour Waiggle. Le service tiers qui partage le serveur (`docs/ops/serveur.md`,
+  « Le service tiers ») suit sa propre procédure, hors de ce dépôt. Elle ne touche jamais
+  `/srv/ruche`, Caddy, PostgreSQL, le pare-feu ni SSH.
 - **Les secrets** :
   - jamais affichés, copiés, ni écrits dans une conversation ou un log ;
   - on vérifie leur présence (`grep -c '^NOM=.'`), jamais leur valeur ;

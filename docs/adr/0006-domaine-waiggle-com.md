@@ -3,6 +3,7 @@
 - Statut : accepté
 - Date : 2026-10-23
 - Remplace en partie : 0003 (point 2, les noms de domaine) et 0005 (l'adresse d'expédition)
+- Mis à jour : le 09/12/2026, le DNS de waiggle.com passe chez Cloudflare (Conséquences)
 
 ## Contexte
 
@@ -45,3 +46,7 @@ mention (avec leur lien de désinscription), liens d'invitation partagés, texte
   redéployant un commit antérieur : les navigateurs ont retenu les redirections permanentes, et
   HSTS interdit de passer outre une erreur de certificat.
 - `infra/stack-test.sh` vérifie les redirections, leur HSTS et le refus de l'ancienne origine.
+- Depuis le 09/12/2026, les serveurs de noms de `waiggle.com` sont ceux de Cloudflare ; le domaine
+  reste enregistré chez Hostinger. Les noms de Waiggle restent en « DNS only » : rien ne change
+  pour les cookies, les certificats, les redirections ni les e-mails. Pourquoi pas le proxy :
+  `docs/ops/serveur.md`, partie 3, étape 2.
