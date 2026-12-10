@@ -77,6 +77,19 @@ overrides:
   # 0.5.1 (29/10/2026) corrige aussi GHSA-qr28-fpjm-wq7f (une longue suite de « %xx » rend le
   # décodage quadratique : un lien piégé fige l'onglet). Toujours en module ESM, même correctif.
   'query-string>decode-uri-component': 0.5.1
+  # Avis du 09/12/2026, tous dans des outils de développement, amenés par React Native, Expo, jsdom
+  # et Jest. Les versions corrigées restent dans la même version majeure, et elles ont toutes passé
+  # les 7 jours de minimumReleaseAge. À retirer dès que les parents les demandent eux-mêmes.
+  # - cross-spawn < 7.1.1 (GHSA-ghv9-86vm-4v8m critique, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f) :
+  #   injection de commande, sous Windows seulement (le PC de développement).
+  'cross-spawn@>=7.0.0 <7.1.1': 7.1.2
+  # - ws < 8.23.0 et < 7.5.14 (GHSA-37g9-w4hg-h9qr) : un pair épuise la mémoire par des « ping »
+  #   répétés.
+  'ws@>=8.0.0 <8.23.0': 8.23.1
+  'ws@>=7.0.0 <7.5.14': 7.5.14
+  # - minimatch 11.0.0 à 11.0.6 (GHSA-cf2h-pxjq-68xw) : un long motif à jokers prend un temps
+  #   quadratique à compiler.
+  'minimatch@>=11.0.0 <11.0.7': 11.0.10
 
 # Correctifs posés sur une dépendance (`pnpm patch`), chacun expliqué au-dessus de la version
 # imposée qui l'exige. Si le paquet change de version, l'installation échoue : on revoit alors le
