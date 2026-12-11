@@ -48,12 +48,14 @@ SYSTEMD_RUN=/usr/bin/systemd-run
 FLOCK=/usr/bin/flock
 TIMEOUT=/usr/bin/timeout
 ID=/usr/bin/id
+STAT=/usr/bin/stat
 ORIGINE=https://github.com/EthogramHQ/Waiggle.git
 DEPOT=/srv/waiggle-deploy/depot.git
 GH_DIR=/root/.config/waiggle-deploy/gh
 NTFY=/root/.config/waiggle-deploy/ntfy.curl
 CLE_RETOUR=/root/.ssh/waiggle-retour
 HOTES_CONNUS=/root/.ssh/known_hosts
+CLES_SIGSTORE=/etc/waiggle-deploy/trusted_root.jsonl
 PRODUCTION=louis@31.97.158.205
 VERROU=/run/waiggle-deploy.lock
 ETAT=/var/lib/waiggle-deploy
@@ -175,6 +177,7 @@ finir() {
     pas-louis) message="une pull request de l'intervalle n'a pas été fusionnée dans main par Louis." ;;
     site-env) message="infra/site.env du commit n'a pas exactement une ligne IMAGE_PREFIX valable." ;;
     mentions) message="la vérification des Mentions légales a échoué ; rien n'est déployé." ;;
+    cles-sigstore) message="les clés de Sigstore (/etc/waiggle-deploy/trusted_root.jsonl) manquent, ont plus de 14 jours ou ne sont pas protégées ; voir waiggle-sigstore." ;;
     attestation) message="une image n'a pas d'attestation de la CI de main pour ce commit ; la CI a-t-elle fini ?" ;;
     empreinte) message="une empreinte d'image est illisible ; rien n'est déployé." ;;
     production) message="la production a refusé ou échoué ; voir sa sortie ci-dessus." ;;
@@ -329,14 +332,45 @@ verifier_mentions() {
   effacer_mentions
 }
 
+# Sigstore's keys (A4 step 9, decision of 11/12/2026). gh checks each signature against the public
+# keys of Sigstore (the authority that signs CI certificates, and the public log of signatures).
+# gh usually downloads them from Sigstore's own copy, hosted by Google, which has refused vps-dev
+# since December 2026; root now rebuilds them each day from GitHub's copy (waiggle-sigstore) into
+# CLES_SIGSTORE, and gh reads only that file. Whoever could write it could make gh accept a forged
+# signature, so the file and its directory must be root's and writable by root alone; the file
+# must not be empty, and not older than 14 days (a refresh that keeps failing ends up stopping
+# deployments rather than trusting keys that may have been withdrawn). stat is called with
+# `--`: a path is never read as an option. `%F` gives the type without following a link.
+verifier_cles_sigstore() {
+  local chemin attendu uid mode taille date type
+  maintenant
+  for chemin in "${CLES_SIGSTORE%/*}" "$CLES_SIGSTORE"; do
+    attendu='regular file'
+    if [[ $chemin != "$CLES_SIGSTORE" ]]; then
+      attendu=directory
+    fi
+    uid='' mode='' taille='' date='' type=''
+    read -r uid mode taille date type < <("$STAT" -c '%u %a %s %Y %F' -- "$chemin" 2>/dev/null) || true
+    # 8#022: the write bits of the group and of the others, in octal.
+    if [[ $type != "$attendu" || $uid != 0 || ! $mode =~ ^[0-7]{3,4}$ || ! $taille =~ ^[0-9]{1,12}$ || ! $date =~ ^[0-9]{1,12}$ ]] || (((8#$mode & 8#022) != 0)); then
+      finir 2 cles-sigstore
+    fi
+  done
+  if ((10#$taille == 0 || now - 10#$date > 14 * 86400)); then
+    finir 2 cles-sigstore
+  fi
+}
+
 # Both images (A4 step 9): a provenance attestation from main's CI, on a GitHub machine, for this
 # very commit; its digest is what production receives, so a tag moved later changes nothing.
+# `--custom-trusted-root` always: gh never falls back to Google's copy of Sigstore's keys.
 verifier_images() {
   annoncer 9 "les attestations des images"
+  verifier_cles_sigstore
   local part empreinte
   local -a empreintes=()
   for part in api web; do
-    if ! empreinte=$(/usr/bin/env "GH_CONFIG_DIR=$GH_DIR" "$GH" attestation verify "oci://$prefixe-$part:$commit" --repo "$DEPOT_GITHUB" --signer-workflow "$DEPOT_GITHUB/.github/workflows/ci.yml" --source-ref refs/heads/main --source-digest "$commit" --deny-self-hosted-runners --format json --jq '.[0].verificationResult.statement.subject[0].digest.sha256'); then
+    if ! empreinte=$(/usr/bin/env "GH_CONFIG_DIR=$GH_DIR" "$GH" attestation verify "oci://$prefixe-$part:$commit" --repo "$DEPOT_GITHUB" --signer-workflow "$DEPOT_GITHUB/.github/workflows/ci.yml" --source-ref refs/heads/main --source-digest "$commit" --deny-self-hosted-runners --custom-trusted-root "$CLES_SIGSTORE" --format json --jq '.[0].verificationResult.statement.subject[0].digest.sha256'); then
       finir 2 attestation
     fi
     if [[ ! $empreinte =~ ^[0-9a-f]{64}$ ]]; then

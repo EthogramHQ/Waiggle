@@ -1,0 +1,15 @@
+# waiggle-sigstore.timer: starts waiggle-sigstore.service once a day (infra/vps-dev/contrat.md, A12).
+# `Persistent=true`: a day missed while vps-dev was off is caught up at the next start.
+# `RandomizedDelaySec`: up to an hour later than midnight, so that the run does not land at the
+# same second as every other server's.
+# Enabled by Louis after each installation: `sudo systemctl enable --now waiggle-sigstore.timer`.
+[Unit]
+Description=Rafraîchit chaque jour les clés de Sigstore pour waiggle-deployer
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,138 @@
+#!/bin/bash -p
+# waiggle-sigstore: rebuilds, once a day, the file of Sigstore's keys that waiggle-deployer and
+# waiggle-retour give to `gh attestation verify` (infra/vps-dev/contrat.md, A12).
+#
+# Why (decision of 11/12/2026). gh checks the provenance of our images against Sigstore's public
+# keys: the authority that signs the CI's short-lived certificates, and the public log of
+# signatures. gh usually downloads them through TUF (a signed, versioned list of keys) from
+# Sigstore's own copy, hosted on Google Cloud Storage, which has answered 403 to vps-dev since
+# early December 2026. GitHub publishes an official copy of the same signed metadata
+# (sigstore.github.io/root-signing, the staging of the sigstore/root-signing repository). TUF does
+# not trust the copy: it trusts the signatures, checked from a root pinned in this repository
+# (sigstore-root.json, Sigstore's root 16, which expires on 22/04/2027). A copy that lies is
+# refused by gh, whatever server it comes from.
+#
+# Run by the systemd timer waiggle-sigstore.timer, as root, without argument. In this order:
+#   0. root, no argument;
+#   1. gh rebuilds the keys from GitHub's copy, as a transient user with no access to /home or
+#      /root, with a fresh cache (systemd-run, DynamicUser);
+#   2. the result must be a trusted root of Sigstore with at least one certificate authority and
+#      one transparency log (jq);
+#   3. it takes the place of the old file in one step (mv), root's, mode 0644.
+# If any step fails, the old file stays as is. After three days without a refresh, Louis gets one
+# alert a day on his phone; waiggle-deployer stops at fourteen days.
+#
+# `-p` (privileged mode) stops bash from reading BASH_ENV, SHELLOPTS and BASHOPTS, and from
+# importing functions. Exit codes: 0 refreshed, 1 refresh failed (old file kept), 2 refused.
+set -euo pipefail
+IFS=$' \t\n'
+umask 077
+cd /
+
+# Every exported variable goes, as in waiggle-deployer (A3.3).
+for nom in $(compgen -e); do
+  unset -v "$nom" 2>/dev/null || true
+done
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8
+
+# Every program and every file, by its absolute path (A3.5). The tests rewrite this block only.
+# MIROIR: GitHub's copy of Sigstore's signed metadata. RACINE_SIGSTORE: the pinned root, installed
+# by installer.sh from this repository. CLES_SIGSTORE: the file waiggle-deployer reads.
+# --- chemins : début ---
+GH=/usr/bin/gh
+CURL=/usr/bin/curl
+SYSTEMD_RUN=/usr/bin/systemd-run
+JQ=/usr/bin/jq
+CHOWN=/usr/bin/chown
+CHMOD=/usr/bin/chmod
+MV=/usr/bin/mv
+RM=/usr/bin/rm
+ID=/usr/bin/id
+STAT=/usr/bin/stat
+MIROIR=https://sigstore.github.io/root-signing
+RACINE_SIGSTORE=/etc/waiggle-deploy/sigstore-root.json
+CLES_SIGSTORE=/etc/waiggle-deploy/trusted_root.jsonl
+NTFY=/root/.config/waiggle-deploy/ntfy.curl
+ETAT=/var/lib/waiggle-deploy
+# --- chemins : fin ---
+
+SCRIPT=waiggle-sigstore
+TYPE_CLES='application/vnd.dev.sigstore.trustedroot+json;version=0.1'
+nouveau=$CLES_SIGSTORE.nouveau
+now=0
+
+# The current time, in seconds since 1970 (a bash builtin, no `date` program).
+maintenant() {
+  printf -v now '%(%s)T' -1
+}
+
+# One line to Louis's phone, as waiggle-deployer does: the ntfy address stays in the file given
+# by `-K`, never on a command line (A3.6).
+notifier() {
+  printf '%s\n' "$1" | "$CURL" -fsS --max-time 10 -K "$NTFY" -H "Title: $SCRIPT" --data-binary @- >/dev/null 2>&1
+}
+
+# The temporary file never outlives the run, whatever happens.
+effacer() {
+  "$RM" -f -- "$nouveau"
+}
+
+# A refresh that failed (step 1, 2 or 3): the old file stays. One failure is not news (GitHub's
+# copy can be briefly unreachable); after three days, one alert a day, until it works again or
+# the file reaches fourteen days and deployments stop.
+echouer() {
+  local date='' type='' age derniere=''
+  printf '%s : %s\n' "$SCRIPT" "$1" >&2 || true
+  effacer
+  maintenant
+  # Only the date and the type of the file in place count here (`_` drops the other fields).
+  read -r _ _ _ date type < <("$STAT" -c '%u %a %s %Y %F' -- "$CLES_SIGSTORE" 2>/dev/null) || true
+  if [[ -r $ETAT/sigstore-derniere-alerte ]]; then
+    IFS= read -r derniere <"$ETAT/sigstore-derniere-alerte" || true
+  fi
+  if [[ $derniere =~ ^[0-9]{1,12}$ ]] && ((now >= 10#$derniere && now - 10#$derniere < 86400)); then
+    exit 1
+  fi
+  if [[ $type != 'regular file' || ! $date =~ ^[0-9]{1,12}$ ]]; then
+    printf '%s\n' "$now" >"$ETAT/sigstore-derniere-alerte"
+    notifier "clés de Sigstore absentes : aucun déploiement possible" || true
+  else
+    age=$(((now - 10#$date) / 86400))
+    if ((age >= 3)); then
+      printf '%s\n' "$now" >"$ETAT/sigstore-derniere-alerte"
+      notifier "clés de Sigstore pas rafraîchies depuis $age jours ; le déploiement s'arrêtera à 14 jours" || true
+    fi
+  fi
+  exit 1
+}
+
+# Step 0: root only (`id -u`, so that the tests can answer with a fake), and no argument at all.
+uid=$("$ID" -u) || uid=
+if [[ $uid != 0 ]] || (($# != 0)); then
+  printf '%s : %s\n' "$SCRIPT" "il se lance sans argument, en root (par sa minuterie systemd) ; rien n'est fait." >&2
+  exit 2
+fi
+trap effacer EXIT
+
+# Step 1. systemd-run starts gh as a user that exists only for this run (DynamicUser): it cannot
+# read /root or /home, and cannot write outside its private /tmp, where gh keeps its TUF cache;
+# so each run starts from the pinned root, never from a cache someone else could have filled.
+# gh writes the keys on its standard output, received here by root into the temporary file.
+if ! "$SYSTEMD_RUN" --wait --pipe --collect --quiet -p DynamicUser=yes -p ProtectHome=yes -p ProtectSystem=strict -p PrivateTmp=yes -p NoNewPrivileges=yes -p RuntimeMaxSec=300 -p "Environment=HOME=/tmp XDG_CACHE_HOME=/tmp XDG_CONFIG_HOME=/tmp GH_NO_UPDATE_NOTIFIER=1" "$GH" attestation trusted-root --tuf-url "$MIROIR" --tuf-root "$RACINE_SIGSTORE" </dev/null >"$nouveau"; then
+  echouer "gh n'a pas pu rebâtir les clés depuis la copie de GitHub ; l'ancien fichier reste."
+fi
+
+# Step 2. jq reads every line (`-s`, all of them as one list); `-e` makes jq fail unless the answer
+# is true. Each line must be a trusted root, with an authority and a log to check against.
+# shellcheck disable=SC2016 # $type is jq's own variable, given by --arg, not the shell's
+if ! "$JQ" -e -s --arg type "$TYPE_CLES" 'length >= 1 and all(.[]; type == "object" and .mediaType == $type and (.certificateAuthorities | length) >= 1 and (.tlogs | length) >= 1)' "$nouveau" >/dev/null 2>&1; then
+  echouer "gh n'a pas rendu des clés de Sigstore valables ; l'ancien fichier reste."
+fi
+
+# Step 3. Readable by all (gh runs as root, but nothing here is secret), writable by root alone,
+# then moved over the old file: mv within one directory replaces it in one step, so
+# waiggle-deployer never reads a half-written file.
+if ! "$CHMOD" 0644 -- "$nouveau" || ! "$CHOWN" root:root -- "$nouveau" || ! "$MV" -f -- "$nouveau" "$CLES_SIGSTORE"; then
+  echouer "le nouveau fichier n'a pas pu prendre la place de l'ancien ; l'ancien reste."
+fi
+printf '%s : %s\n' "$SCRIPT" "clés de Sigstore rafraîchies."

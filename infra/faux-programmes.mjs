@@ -3,7 +3,7 @@
 // It builds a "bench" in a temporary directory:
 //   - the test copy of a script, where only the block between `# --- chemins : début ---` and
 //     `# --- chemins : fin ---` changes (A3.5);
-//   - fake gh, ssh, curl, systemd-run, docker, id and logger, which succeed only with the exact
+//   - fake gh, ssh, curl, systemd-run, docker, id, logger and stat, which succeed only with the exact
 //     arguments of the contract (A3, A6) and record each call in `appels.jsonl`; no script calls
 //     docker any more (A6 step 4 reads attestations, never a tag), its fake stays to prove it;
 //   - a bare repository standing for GitHub (`ORIGINE`), checked by the real git (I-3).
@@ -18,6 +18,7 @@ import {
   appendFileSync,
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -48,7 +49,7 @@ export const DEBUT_CHEMINS = '# --- chemins : début ---'
 export const FIN_CHEMINS = '# --- chemins : fin ---'
 
 /** Programs replaced by a fake in every bench. */
-export const FAUX = ['gh', 'ssh', 'curl', 'systemd-run', 'docker', 'id', 'logger']
+export const FAUX = ['gh', 'ssh', 'curl', 'systemd-run', 'docker', 'id', 'logger', 'stat']
 
 /** Programs that stay real, wherever the host keeps them. */
 const REELS = ['git', 'flock', 'timeout', 'setsid', 'tail', 'env', 'bash', 'nohup', 'node']
@@ -68,8 +69,11 @@ export const FILTRE_PR =
   '[.merged, .merge_commit_sha, .base.ref, .base.repo.full_name, .merged_by.id] | @tsv'
 export const FILTRE_ATTESTATION = '.[0].verificationResult.statement.subject[0].digest.sha256'
 
-/** The arguments of `gh attestation verify` for one image (A3). */
-export const argumentsAttestation = (prefixe, part, commit) => [
+/**
+ * The arguments of `gh attestation verify` for one image on vps-dev (A3): since 11/12/2026, the
+ * keys of Sigstore come from `cles`, the file waiggle-sigstore refreshes (A12), never from Google.
+ */
+export const argumentsAttestation = (prefixe, part, commit, cles) => [
   'attestation',
   'verify',
   `oci://${prefixe}-${part}:${commit}`,
@@ -82,6 +86,8 @@ export const argumentsAttestation = (prefixe, part, commit) => [
   '--source-digest',
   commit,
   '--deny-self-hosted-runners',
+  '--custom-trusted-root',
+  cles,
   '--format',
   'json',
   '--jq',
@@ -162,6 +168,46 @@ export const argumentsSystemdRun = (dossier) => [
   ].flatMap((p) => ['-p', p]),
   '/usr/bin/node',
   'scripts/legal-placeholders.mjs',
+]
+
+/** The type of a trusted root of Sigstore, as `gh attestation trusted-root` writes it (A12). */
+export const TYPE_CLES = 'application/vnd.dev.sigstore.trustedroot+json;version=0.1'
+
+/** A small trusted root: one certificate authority, one transparency log (A12 checks both). */
+export const CLES_DE_TEST = `${JSON.stringify({
+  mediaType: TYPE_CLES,
+  tlogs: [{ baseUrl: 'https://rekor.example.invalid' }],
+  certificateAuthorities: [{ uri: 'https://fulcio.example.invalid' }],
+})}\n`
+
+/** The format waiggle-deployer and waiggle-sigstore give to stat (A3): owner, mode, size, date, type. */
+export const FORMAT_STAT = '%u %a %s %Y %F'
+
+/** The GitHub copy of Sigstore's keys, read by waiggle-sigstore (A12, decision of 11/12/2026). */
+export const MIROIR_SIGSTORE = 'https://sigstore.github.io/root-signing'
+
+/** The arguments of systemd-run for the daily refresh of Sigstore's keys (A12). */
+export const argumentsSystemdRunSigstore = (chemins) => [
+  '--wait',
+  '--pipe',
+  '--collect',
+  '--quiet',
+  ...[
+    'DynamicUser=yes',
+    'ProtectHome=yes',
+    'ProtectSystem=strict',
+    'PrivateTmp=yes',
+    'NoNewPrivileges=yes',
+    'RuntimeMaxSec=300',
+    'Environment=HOME=/tmp XDG_CACHE_HOME=/tmp XDG_CONFIG_HOME=/tmp GH_NO_UPDATE_NOTIFIER=1',
+  ].flatMap((p) => ['-p', p]),
+  chemins.GH,
+  'attestation',
+  'trusted-root',
+  '--tuf-url',
+  MIROIR_SIGSTORE,
+  '--tuf-root',
+  chemins.RACINE_SIGSTORE,
 ]
 
 /** The five files the legal check needs (A4 step 8). */
@@ -497,6 +543,16 @@ function inventaire(dossier) {
 
 const egal = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
 
+/** True when every line of the file is a trusted root of Sigstore, as the real gh needs. */
+const clesLisibles = (chemin) => {
+  try {
+    const lignesCles = readFileSync(chemin, 'utf8').split('\n').filter(Boolean)
+    return lignesCles.length > 0 && lignesCles.every((l) => JSON.parse(l).mediaType === TYPE_CLES)
+  } catch {
+    return false
+  }
+}
+
 /** Environment variables worth recording: the ones a caller could use to steer a program. */
 const envSurveille = () =>
   Object.fromEntries(
@@ -542,7 +598,7 @@ const reponses = {
   curl(args, config, banc, appel) {
     const titre = /^Title: (.*)$/.exec(args[6] ?? '')?.[1] ?? ''
     if (!egal(args, argumentsCurl(config.chemins, titre))) return null
-    if (!['waiggle-deployer', 'waiggle-retour'].includes(titre)) return null
+    if (!['waiggle-deployer', 'waiggle-retour', 'waiggle-sigstore'].includes(titre)) return null
     const rang = appelsDe(banc, 'curl').length
     appel.texte = appel.stdin
     return { code: config.curl?.[rang] ?? 0 }
@@ -608,7 +664,12 @@ const reponses = {
     }
     if (args[0] === 'attestation') {
       const m = /^oci:\/\/(.+)-(api|web):([0-9a-f]{40})$/.exec(args[2] ?? '')
-      if (!m || !egal(args, argumentsAttestation(m[1], m[2], m[3]))) return null
+      const cles = config.chemins.CLES_SIGSTORE
+      if (!m || !egal(args, argumentsAttestation(m[1], m[2], m[3], cles))) return null
+      // Like the real gh: a keys file it cannot read as a trusted root stops the verification.
+      if (!clesLisibles(cles)) {
+        return { code: 1, erreur: 'Error: failed to read trusted root texte-recu-de-github\n' }
+      }
       const empreinte = config.attestations?.[`${m[1]}-${m[2]}:${m[3]}`]
       if (empreinte === undefined) {
         return { code: 1, erreur: 'Error: no attestations found texte-recu-de-github\n' }
@@ -652,6 +713,11 @@ const reponses = {
   },
 
   'systemd-run'(args, config) {
+    // The daily refresh of Sigstore's keys (A12): gh's output, or its failure, from `config.sigstore`.
+    if (config.chemins.RACINE_SIGSTORE && egal(args, argumentsSystemdRunSigstore(config.chemins))) {
+      const s = config.sigstore ?? {}
+      return { sigstore: true, sortie: s.sortie ?? CLES_DE_TEST, code: s.code ?? 0 }
+    }
     const m = /^WorkingDirectory=(.+)$/.exec(args[19] ?? '')
     if (!m || !egal(args, argumentsSystemdRun(m[1]))) return null
     if (!m[1].startsWith(`${config.chemins.TRAVAIL}/`)) return null
@@ -663,6 +729,25 @@ const reponses = {
   chown(args) {
     if (args.length < 2) return null
     return { proprietaire: args.at(-2), cible: args.at(-1) }
+  },
+
+  // The real file, without following a link, but the owner from `config.proprietaires` (root by
+  // default): the tests do not run as root, and must still show a file of another account.
+  stat(args, config) {
+    if (args.length !== 4 || args[0] !== '-c' || args[1] !== FORMAT_STAT || args[2] !== '--')
+      return null
+    let s
+    try {
+      s = lstatSync(args[3])
+    } catch {
+      return { code: 1, erreur: `stat: cannot statx '${args[3]}': No such file or directory\n` }
+    }
+    let type = 'symbolic link'
+    if (s.isDirectory()) type = 'directory'
+    else if (s.isFile()) type = s.size > 0 ? 'regular file' : 'regular empty file'
+    const uid = config.proprietaires?.[args[3]] ?? 0
+    const mode = (s.mode & 0o7777).toString(8)
+    return { sortie: `${uid} ${mode} ${s.size} ${Math.floor(s.mtimeMs / 1000)} ${type}\n` }
   },
 
   git(args, config, banc) {
