@@ -1,8 +1,9 @@
 # Partie A : le déploiement de nuit depuis vps-dev (contrat)
 
-Ce contrat fixe trois scripts et leur installation :
+Ce contrat fixe quatre scripts et leur installation :
 - `waiggle-deployer`, sur vps-dev, que `louis` lance sans mot de passe ;
 - `waiggle-retour`, sur vps-dev, qu'`admin` seul lance, avec son mot de passe ;
+- `waiggle-sigstore`, sur vps-dev, que sa minuterie systemd lance chaque jour, en root (A12, depuis le 11/12/2026) ;
 - `waiggle-deploy-force`, le gardien de la production.
 
 Il est écrit avant les tests. Les tests et les scripts lui obéissent ; s'il se trompe, on le corrige ici d'abord.
@@ -38,6 +39,11 @@ Sur vps-dev :
 | `/var/log/waiggle-deploy.log` | root 0600 | le journal, avec `/etc/logrotate.d/waiggle-deploy` (root 0644) |
 | `/run/waiggle-deploy/` | root 0755 | dossiers temporaires des Mentions légales, recréé à chaque lancement |
 | `/run/waiggle-deploy.lock` | root 0600 | le verrou |
+| `/usr/local/sbin/waiggle-sigstore` | root:root 0755 | le rafraîchissement des clés de Sigstore (A12), posé par `installer.sh` |
+| `/etc/systemd/system/waiggle-sigstore.service` et `.timer` | root:root 0644 | son service et sa minuterie quotidienne, posés par `installer.sh` |
+| `/etc/waiggle-deploy/` | root:root 0755 | jamais inscriptible par un autre que root (A4, étape 9) |
+| `/etc/waiggle-deploy/sigstore-root.json` | root:root 0644 | la racine de Sigstore épinglée, copie de `infra/vps-dev/sigstore-root.json`, posée par `installer.sh` |
+| `/etc/waiggle-deploy/trusted_root.jsonl` | root:root 0644 | les clés de Sigstore que lit `gh attestation verify`, écrites par `waiggle-sigstore` seul |
 | ligne `sudoers` | `visudo`, par Louis | `waiggle-deployer` ajouté à l'alias de l'aperçu de `louis` ; `waiggle-retour` n'y est pas |
 
 **Le jeton fin** (M5 et I-2) : créé sous le compte machine `ethogram-machine` (jamais sous celui de Louis), accès
@@ -103,6 +109,7 @@ SYSTEMD_RUN=/usr/bin/systemd-run
 FLOCK=/usr/bin/flock
 TIMEOUT=/usr/bin/timeout
 ID=/usr/bin/id
+STAT=/usr/bin/stat
 ORIGINE=https://github.com/EthogramHQ/Waiggle.git
 DEPOT=/srv/waiggle-deploy/depot.git
 GH_DIR=/root/.config/waiggle-deploy/gh
@@ -110,6 +117,7 @@ NTFY=/root/.config/waiggle-deploy/ntfy.curl
 CLE=/root/.ssh/waiggle-prod
 CLE_RETOUR=/root/.ssh/waiggle-retour
 HOTES_CONNUS=/root/.ssh/known_hosts
+CLES_SIGSTORE=/etc/waiggle-deploy/trusted_root.jsonl
 PRODUCTION=louis@<IPv4 de la production>
 VERROU=/run/waiggle-deploy.lock
 ETAT=/var/lib/waiggle-deploy
@@ -130,7 +138,11 @@ fichier partagé à l'exécution. Un test prouve que les deux blocs sont identiq
   `$DEPOT` est créé par `git init --quiet --bare` s'il manque.
 - Une lecture de GitHub : `/usr/bin/env GH_CONFIG_DIR=$GH_DIR $GH api <chemin> --jq <filtre>`.
 - L'attestation, pour `<part>` = `api` puis `web` (les options de `deploy-from-pc.sh:61-67`) :
-  `/usr/bin/env GH_CONFIG_DIR=$GH_DIR $GH attestation verify oci://<préfixe>-<part>:<commit> --repo EthogramHQ/Waiggle --signer-workflow EthogramHQ/Waiggle/.github/workflows/ci.yml --source-ref refs/heads/main --source-digest <commit> --deny-self-hosted-runners --format json --jq .[0].verificationResult.statement.subject[0].digest.sha256`.
+  `/usr/bin/env GH_CONFIG_DIR=$GH_DIR $GH attestation verify oci://<préfixe>-<part>:<commit> --repo EthogramHQ/Waiggle --signer-workflow EthogramHQ/Waiggle/.github/workflows/ci.yml --source-ref refs/heads/main --source-digest <commit> --deny-self-hosted-runners --custom-trusted-root $CLES_SIGSTORE --format json --jq .[0].verificationResult.statement.subject[0].digest.sha256`.
+  `--custom-trusted-root` est **toujours** passé, jamais en repli (décision du 11/12/2026, A12).
+- Les clés de Sigstore, avant l'attestation (A4, étape 9) : `$STAT -c '%u %a %s %Y %F' -- <chemin>`, pour le dossier de
+  `$CLES_SIGSTORE` puis pour le fichier (propriétaire, mode en octal, taille, date de modification, type sans suivre
+  de lien).
 - `ssh` avec la clé de déploiement : `$TIMEOUT <délai> $SSH -F /dev/null -4 -i $CLE -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOTES_CONNUS -o BatchMode=yes -o ConnectTimeout=20 $PRODUCTION <commande>`.
   Le délai vaut `60` pour `version`, `900` pour `deploy`. Aucune option ne vient de l'appelant.
 - `ssh` avec la clé de retour : la même ligne, avec `-i $CLE_RETOUR`, `-o BatchMode=no` et `$TIMEOUT --foreground`
@@ -200,8 +212,12 @@ Codes de sortie : `0` déployé ; `2` refusé (la production n'a reçu, au plus,
 
    Le script se lance **sans commit**, sous `systemd-run` (A3), dans ce dossier. Une sortie non nulle donne la
    raison `mentions`. Le dossier est effacé à la fin, dans tous les cas.
-9. **Les images** : l'attestation pour `api`, puis pour `web`. Chaque empreinte rendue doit être conforme à
-   `^[0-9a-f]{64}$`. Sinon raison `attestation` ou `empreinte`, et la production n'est jamais appelée.
+9. **Les images** : d'abord les clés de Sigstore (A12). Le dossier `/etc/waiggle-deploy` doit être un dossier, à root,
+   non inscriptible par le groupe ni par les autres ; `$CLES_SIGSTORE` doit être un fichier ordinaire (pas un lien), à
+   root, non inscriptible par le groupe ni par les autres, non vide, modifié il y a 14 jours au plus. Sinon raison
+   `cles-sigstore`, avant tout appel à `gh`. Puis l'attestation pour `api`, puis pour `web`, avec ces clés. Chaque
+   empreinte rendue doit être conforme à `^[0-9a-f]{64}$`. Sinon raison `attestation` ou `empreinte`, et la
+   production n'est jamais appelée.
 10. **Le déploiement** : `ssh … deploy <commit> <préfixe>-api@sha256:<empreinte> <préfixe>-web@sha256:<empreinte>`,
     délai de 900 s. La sortie du gardien passe telle quelle. Un code non nul donne la raison `production`, un délai
     dépassé la raison `delai`, et le code 4 dans les deux cas.
@@ -297,7 +313,8 @@ commande refusée n'est jamais recopiée.
 - **Chaque essai a exactement une ligne `fin`**. Un essai qui passe la cadence a aussi une ligne `debut`, avant.
 - **Les raisons** forment une liste fermée : `ok`, `argument`, `verrou`, `ecart`, `plafond`,
   `pas-sur-main`, `version-illisible`, `deja-en-service`, `plus-ancien`, `intervalle-trop-long`, `sans-pr`,
-  `pas-louis`, `site-env`, `mentions`, `attestation`, `empreinte`, `production`, `delai`, `interrompu`.
+  `pas-louis`, `site-env`, `mentions`, `cles-sigstore`, `attestation`, `empreinte`, `production`, `delai`,
+  `interrompu`.
 - Le journal ne contient jamais le jeton, une clé, le sujet ntfy, ni le contenu d'un fichier de `/root`.
 
 **Les notifications** se font en une ligne de texte, **exactement** sous ces formes (commit en 7 caractères,
@@ -333,6 +350,8 @@ CHOWN=/usr/bin/chown
 DEPOT=/srv/waiggle-deploy/depot.git
 SBIN=/usr/local/sbin
 LOGROTATE=/etc/logrotate.d
+SYSTEMD=/etc/systemd/system
+CLES=/etc/waiggle-deploy
 ETAT=/var/lib/waiggle-deploy
 CONFIG=/root/.config/waiggle-deploy
 # --- chemins : fin ---
@@ -345,8 +364,13 @@ de test tourne hors de root.
 Dans l'ordre :
 1. il vérifie l'uid 0, un seul argument de 40 hex, et que le commit est sur `refs/remotes/origin/main` du dépôt nu ;
 2. il installe **seulement** les fichiers nommés, lus par `git show <commit>:<chemin>` :
-   - `infra/vps-dev/waiggle-deployer` et `waiggle-retour` vers `/usr/local/sbin/` (root:root 0755) ;
+   - `infra/vps-dev/waiggle-deployer`, `waiggle-retour` et `waiggle-sigstore` vers `/usr/local/sbin/` (root:root 0755) ;
    - `infra/vps-dev/waiggle-deploy.logrotate` vers `/etc/logrotate.d/waiggle-deploy` (root:root 0644) ;
+   - `infra/vps-dev/waiggle-sigstore.service` et `.timer` vers `/etc/systemd/system/` (root:root 0644) ;
+   - `infra/vps-dev/sigstore-root.json` vers `/etc/waiggle-deploy/sigstore-root.json` (root:root 0644), dans un
+     dossier qu'il crée s'il manque et remet à chaque fois à root:root 0755 ;
+
+   Il n'écrit jamais `trusted_root.jsonl` et ne démarre pas la minuterie : c'est un geste de Louis (A12) ;
 3. chaque fichier installé est relu et comparé au blob du commit (`git hash-object` contre
    `git rev-parse <commit>:<chemin>`). Une différence efface le fichier posé et donne un refus ;
 4. il crée `/var/lib/waiggle-deploy` (0700) et `/root/.config/waiggle-deploy` (0700), s'ils manquent ;
@@ -362,8 +386,8 @@ argument), puis faire le `fetch` de A3.
 Deux ajouts dans la tâche `check` (`contents: read`, sans secret) :
 - une étape `node --test infra/vps-dev/*.test.mjs infra/production/*.test.mjs` ;
 - `shellcheck -x` sur la liste nommée `infra/vps-dev/waiggle-deployer`, `infra/vps-dev/waiggle-retour`,
-  `infra/vps-dev/installer.sh`, `infra/production/waiggle-deploy-force` (pas de motif qui prendrait les `.mjs` ou
-  ce contrat, m8).
+  `infra/vps-dev/waiggle-sigstore`, `infra/vps-dev/installer.sh`, `infra/production/waiggle-deploy-force` (pas de
+  motif qui prendrait les `.mjs` ou ce contrat, m8).
 
 Les tests ne tournent que sous Linux (`flock`, `setsid`, bash).
 
@@ -371,7 +395,7 @@ Les tests ne tournent que sous Linux (`flock`, `setsid`, bash).
 
 Les faux programmes sont posés par la copie de test, jamais par l'environnement. Le vrai `git` vérifie
 l'ascendance, contre un faux dépôt distant (un dépôt nu dans un dossier temporaire). Les faux `gh`, `ssh`, `curl`,
-`systemd-run`, `docker` et `id` ne réussissent qu'avec leurs arguments exacts (A3, A6). L'aide commune est
+`systemd-run`, `docker`, `id` et `stat` ne réussissent qu'avec leurs arguments exacts (A3, A6, A12). L'aide commune est
 `infra/faux-programmes.mjs`.
 
 Les titres qui suivent sont **recopiés mot pour mot** des deux relectures de sécurité (v0 puis v1). Les marques
@@ -401,7 +425,7 @@ De la relecture v0 :
 - production keeps deploying when the caller sends SIGTERM after the deploy step started
 
 De la relecture v1 :
-- calls gh attestation verify, for each image, with exactly the repository, the signer workflow ci.yml, --source-ref refs/heads/main, --source-digest <commit> and --deny-self-hosted-runners
+- calls gh attestation verify, for each image, with exactly the repository, the signer workflow ci.yml, --source-ref refs/heads/main, --source-digest <commit>, --deny-self-hosted-runners and root's file of Sigstore's keys
 - calls ssh with the root key, IdentitiesOnly, StrictHostKeyChecking=yes and BatchMode, and no option from the caller
 - checks ancestry with the real git against a local copy of main, never with a fake git
 - differs from the installed script only in the block of paths
@@ -422,6 +446,10 @@ Ajoutés par ce contrat (ses choix, partie D) :
 - does not count a malformed argument as an attempt
 - keeps the common block identical in waiggle-deployer and waiggle-retour
 - refuses more than 50 first-parent commits between the version in production and the commit
+
+Ajoutés le 11/12/2026 (A12) :
+- refuses before calling gh when Sigstore's keys file is missing, empty, a link, not root's, writable by another account, older than fourteen days, or in a directory others can write
+- refuses when gh cannot read the keys file as a trusted root, and never calls production
 
 **`waiggle-retour`** (même fichier de test)
 
@@ -455,6 +483,17 @@ Ajoutés par ce contrat :
 
 - installs only the named files, from root's bare repository at the named commit, and refuses a file that differs from that commit
 
+**`waiggle-sigstore`** (`infra/vps-dev/waiggle-sigstore.test.mjs`, ajoutés le 11/12/2026)
+
+- replaces the keys file with what gh builds from the pinned root and GitHub's copy of Sigstore, once checked, as root's file in mode 0644
+- runs gh as a transient user without /home, from the pinned root and GitHub's copy of Sigstore, never Google's
+- keeps the old keys file when gh fails or builds something that is not a trusted root of Sigstore
+- does not alert while the keys file is less than three days old
+- alerts at most once a day after three days without a refresh, and when the keys file is missing
+- refuses to run when the user id is not 0, or with an argument, and changes nothing
+- differs from the installed script only in the block of paths, calls no program by its bare name, and never puts the ntfy topic on a command line
+- pins Sigstore root 16, exactly as sigstore/root-signing publishes it
+
 ## A11. Les vérifications de Louis, après l'installation
 
 Ce que les tests ne peuvent pas montrer : le vrai `sudo`, le vrai bac à sable, les vraies clés.
@@ -469,7 +508,7 @@ Sur vps-dev, sous `louis` :
 Sur vps-dev, sous `admin` :
 - `sudo -l -U louis` → l'aperçu, `pilote-deployer` et `waiggle-deployer`, rien d'autre ; ni `SETENV`, ni
   `env_keep` ajouté, ni `!env_reset` ; `secure_path` présent (B2, m1) ;
-- `namei -l /usr/bin/git /usr/bin/gh /usr/bin/node /usr/bin/ssh /usr/bin/curl /usr/bin/systemd-run /usr/bin/flock /usr/bin/timeout`
+- `namei -l /usr/bin/git /usr/bin/gh /usr/bin/node /usr/bin/ssh /usr/bin/curl /usr/bin/systemd-run /usr/bin/flock /usr/bin/timeout /usr/bin/stat /usr/bin/jq`
   → chaque maillon est à root et non inscriptible par le groupe ni par les autres ;
 - `sysctl kernel.yama.ptrace_scope` → 1 au moins ;
 - `sudo ssh -F /dev/null -4 -i /root/.ssh/waiggle-prod <production> id` → refusé par le gardien ;
@@ -488,3 +527,69 @@ Sur GitHub (B-2, D1 (a), D2) :
 - la fusion par rebase est désactivée ;
 - `gh api user --jq .id`, sous le compte de Louis → la valeur de `ID_LOUIS` ;
 - l'inventaire des identités de vps-dev qui écrivent sur Waiggle est vide.
+
+## A12. Les clés de Sigstore (`waiggle-sigstore`, décision du 11/12/2026)
+
+**Pourquoi.** `gh attestation verify` vérifie la signature des attestations avec les clés publiques de Sigstore
+(l'autorité qui signe les certificats de la CI, et le journal public des signatures). D'ordinaire, `gh` les
+télécharge par TUF (une liste de clés signée et versionnée) depuis la copie de Sigstore, `tuf-repo-cdn.sigstore.dev`,
+hébergée par Google Cloud Storage. Depuis début décembre 2026, Google répond 403 à vps-dev : plus aucune attestation
+ne se vérifiait. GitHub publie une copie officielle des mêmes métadonnées signées,
+`https://sigstore.github.io/root-signing` (la préproduction du dépôt `sigstore/root-signing`). TUF ne fait pas
+confiance à la copie, mais aux signatures, vérifiées depuis une racine épinglée dans ce dépôt : une copie qui ment
+est refusée par `gh`, quel que soit le serveur.
+
+**La racine épinglée** : `infra/vps-dev/sigstore-root.json`, la racine 16 de Sigstore, octet pour octet (SHA-256
+`27aea7e372aa7864065174f0661784fcf8b0e28b1dbfebeada31a0f1fb19167f`, exclue de Biome pour que rien ne la reformate).
+Elle expire le 22/04/2027 : avant, une PR épingle la racine suivante. Tant qu'elle n'a pas expiré, TUF suit seul les
+racines plus récentes signées par elle.
+
+**`waiggle-sigstore`**, sans argument, en root, lancé chaque jour par `waiggle-sigstore.timer` (`OnCalendar=daily`,
+`RandomizedDelaySec=1h`, `Persistent=true`) et `waiggle-sigstore.service` (`Type=oneshot`). Il suit A3 (en-tête,
+environnement vidé, un seul bloc de chemins), avec ce bloc :
+
+```
+# --- chemins : début ---
+GH=/usr/bin/gh
+CURL=/usr/bin/curl
+SYSTEMD_RUN=/usr/bin/systemd-run
+JQ=/usr/bin/jq
+CHOWN=/usr/bin/chown
+CHMOD=/usr/bin/chmod
+MV=/usr/bin/mv
+RM=/usr/bin/rm
+ID=/usr/bin/id
+STAT=/usr/bin/stat
+MIROIR=https://sigstore.github.io/root-signing
+RACINE_SIGSTORE=/etc/waiggle-deploy/sigstore-root.json
+CLES_SIGSTORE=/etc/waiggle-deploy/trusted_root.jsonl
+NTFY=/root/.config/waiggle-deploy/ntfy.curl
+ETAT=/var/lib/waiggle-deploy
+# --- chemins : fin ---
+```
+
+Dans l'ordre :
+1. l'uid 0 et aucun argument, sinon code 2 sans rien toucher ;
+2. `gh` rebâtit les clés, dans une unité passagère, sans accès à `/root` ni `/home`, avec un cache neuf, mot pour mot :
+   `$SYSTEMD_RUN --wait --pipe --collect --quiet -p DynamicUser=yes -p ProtectHome=yes -p ProtectSystem=strict -p PrivateTmp=yes -p NoNewPrivileges=yes -p RuntimeMaxSec=300 -p "Environment=HOME=/tmp XDG_CACHE_HOME=/tmp XDG_CONFIG_HOME=/tmp GH_NO_UPDATE_NOTIFIER=1" $GH attestation trusted-root --tuf-url $MIROIR --tuf-root $RACINE_SIGSTORE`,
+   sa sortie dans `$CLES_SIGSTORE.nouveau` ;
+3. `$JQ -e -s` vérifie que chaque ligne est une racine de confiance (`mediaType` =
+   `application/vnd.dev.sigstore.trustedroot+json;version=0.1`), avec au moins une `certificateAuthorities` et au moins
+   un `tlogs` ;
+4. `chmod 0644`, `chown root:root`, puis `mv -f` sur `$CLES_SIGSTORE` : le remplacement se fait d'un coup.
+
+Un échec à l'une des étapes 2 à 4 laisse l'ancien fichier en place, efface le fichier temporaire et sort avec le
+code 1. Si le fichier en place a 3 jours ou plus, ou manque, une notification part (titre `waiggle-sigstore`), une
+par jour au plus (`$ETAT/sigstore-derniere-alerte`), exactement sous l'une de ces formes :
+
+```
+clés de Sigstore pas rafraîchies depuis <n> jours ; le déploiement s'arrêtera à 14 jours
+clés de Sigstore absentes : aucun déploiement possible
+```
+
+**Ce qui ne change pas** : `waiggle-deploy-force` (la production joint Google sans difficulté) et `deploy-from-pc.sh`
+gardent la vérification ordinaire de `gh`.
+
+**Après chaque installation**, sous `admin` : `sudo systemctl daemon-reload`, `sudo systemctl enable --now
+waiggle-sigstore.timer`, `sudo systemctl start waiggle-sigstore.service`, puis `sudo ls -l /etc/waiggle-deploy` →
+`trusted_root.jsonl` à root, 0644, daté d'aujourd'hui.
