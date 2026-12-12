@@ -6,6 +6,6 @@
   "description": "Runtime dependencies of the API Docker image that cannot be bundled by esbuild (native code).",
   "type": "module",
   "dependencies": {
-    "sharp": "0.35.5"
+    "sharp": "0.35.6"
   }
 }
