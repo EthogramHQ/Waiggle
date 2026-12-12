@@ -1,0 +1,14 @@
+# waiggle-sigstore.service: one refresh of Sigstore's keys on vps-dev (infra/vps-dev/contrat.md, A12).
+# Started each day by waiggle-sigstore.timer, or by hand: `sudo systemctl start waiggle-sigstore.service`.
+# Its output goes to the system journal: `journalctl -u waiggle-sigstore`.
+# `oneshot`: systemd waits for the script to end, and counts the run as failed if it exits non-zero.
+# The script runs as root (it writes /etc/waiggle-deploy); gh, the only program that reaches the
+# network, runs in its own transient unit without access to /root or /home (systemd-run, DynamicUser).
+[Unit]
+Description=Rafraîchit les clés de Sigstore pour waiggle-deployer
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/waiggle-sigstore

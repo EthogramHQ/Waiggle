@@ -4,12 +4,23 @@
 // gh, ssh, curl, systemd-run and id, and a bare repository standing for GitHub, checked by the real
 // git. Linux only: elsewhere the whole file is skipped.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import {
   AUTRE_ID,
   argumentsAttestation,
+  CLES_DE_TEST,
   creerBanc,
   creerOrigine,
   DEBUT_CHEMINS,
@@ -57,6 +68,7 @@ const BLOC_VPS_DEV = {
   FLOCK: '/usr/bin/flock',
   TIMEOUT: '/usr/bin/timeout',
   ID: '/usr/bin/id',
+  STAT: '/usr/bin/stat',
   ORIGINE: 'https://github.com/EthogramHQ/Waiggle.git',
   DEPOT: '/srv/waiggle-deploy/depot.git',
   GH_DIR: '/root/.config/waiggle-deploy/gh',
@@ -68,6 +80,7 @@ const BLOC_VPS_DEV = {
   ETAT: '/var/lib/waiggle-deploy',
   JOURNAL: '/var/log/waiggle-deploy.log',
   TRAVAIL: '/run/waiggle-deploy',
+  CLES_SIGSTORE: '/etc/waiggle-deploy/trusted_root.jsonl',
 }
 
 const bancs = []
@@ -101,6 +114,9 @@ function preparer(
   if (c.CLE_RETOUR)
     ecrire(c.CLE_RETOUR, `-----BEGIN OPENSSH PRIVATE KEY-----\n${SECRETS.cleRetour}\n`) // gitleaks:allow
   ecrire(c.HOTES_CONNUS, '203.0.113.7 ssh-ed25519 AAAAC3NzaHOTECONNU\n', 0o644)
+  // The keys of Sigstore, as waiggle-sigstore leaves them (A12): root's, 0644, in a 0755 directory.
+  ecrire(c.CLES_SIGSTORE, CLES_DE_TEST, 0o644)
+  chmodSync(dirname(c.CLES_SIGSTORE), 0o755)
   mkdirSync(c.ETAT, { recursive: true, mode: 0o700 })
   const origine = creerOrigine(banc, ARBRE)
   const S = origine.commit('Merge pull request #10 from x/s', { 'apps/s.txt': 's\n' })
@@ -387,6 +403,53 @@ describe('waiggle-deployer', { skip: !linux && raisonDuSaut }, () => {
     }
   })
 
+  it("refuses before calling gh when Sigstore's keys file is missing, empty, a link, not root's, writable by another account, older than fourteen days, or in a directory others can write", async () => {
+    const jours = (n) => maintenant() - n * 86400
+    const cas = [
+      ['missing', (c) => rmSync(c.CLES_SIGSTORE)],
+      ['empty', (c) => writeFileSync(c.CLES_SIGSTORE, '')],
+      [
+        'a link',
+        (c) => {
+          renameSync(c.CLES_SIGSTORE, `${c.CLES_SIGSTORE}.vrai`)
+          symlinkSync(`${c.CLES_SIGSTORE}.vrai`, c.CLES_SIGSTORE)
+        },
+      ],
+      ["louis's", (c, banc) => banc.configurer({ proprietaires: { [c.CLES_SIGSTORE]: 1000 } })],
+      ['group-writable', (c) => chmodSync(c.CLES_SIGSTORE, 0o664)],
+      ['world-writable', (c) => chmodSync(c.CLES_SIGSTORE, 0o646)],
+      ['15 days old', (c) => utimesSync(c.CLES_SIGSTORE, jours(15), jours(15))],
+      ['directory writable by others', (c) => chmodSync(dirname(c.CLES_SIGSTORE), 0o777)],
+      [
+        "directory not root's",
+        (c, banc) => banc.configurer({ proprietaires: { [dirname(c.CLES_SIGSTORE)]: 1000 } }),
+      ],
+    ]
+    for (const [quoi, abimer] of cas) {
+      const { banc, c, C } = preparer()
+      abimer(c, banc)
+      const r = await lancer(banc, [C])
+      refuse(banc, r, 'cles-sigstore')
+      assert.equal(champ(fins(banc)[0], 'etape'), '9', quoi)
+      assert.deepEqual(
+        banc.appels('gh').filter((x) => x.args[0] === 'attestation'),
+        [],
+        `${quoi}: gh never runs`,
+      )
+      assert.match(r.stderr, /^waiggle-deployer : .*Sigstore/m, quoi)
+    }
+    // Thirteen days old still goes through: the refusal comes at fourteen.
+    const { banc, c, C } = preparer()
+    utimesSync(c.CLES_SIGSTORE, jours(13), jours(13))
+    deploye(banc, await lancer(banc, [C]), C)
+  })
+
+  it('refuses when gh cannot read the keys file as a trusted root, and never calls production', async () => {
+    const { banc, c, C } = preparer()
+    writeFileSync(c.CLES_SIGSTORE, '{"mediaType":"autre chose"}\n')
+    refuse(banc, await lancer(banc, [C]), 'attestation')
+  })
+
   it('calls production with exactly: deploy <commit> <prefix>-api@sha256:<64 hex> <prefix>-web@sha256:<64 hex>', async () => {
     const { banc, C } = preparer()
     const r = await lancer(banc, [C])
@@ -548,15 +611,23 @@ describe('waiggle-deployer', { skip: !linux && raisonDuSaut }, () => {
 
   // --- From the security review v1
 
-  it('calls gh attestation verify, for each image, with exactly the repository, the signer workflow ci.yml, --source-ref refs/heads/main, --source-digest <commit> and --deny-self-hosted-runners', async () => {
+  it("calls gh attestation verify, for each image, with exactly the repository, the signer workflow ci.yml, --source-ref refs/heads/main, --source-digest <commit>, --deny-self-hosted-runners and root's file of Sigstore's keys", async () => {
     const { banc, c, C } = preparer()
     deploye(banc, await lancer(banc, [C]), C)
     const attestations = banc.appels('gh').filter((x) => x.args[0] === 'attestation')
     assert.deepEqual(
       attestations.map((x) => x.args),
-      [argumentsAttestation(PREFIXE, 'api', C), argumentsAttestation(PREFIXE, 'web', C)],
+      [
+        argumentsAttestation(PREFIXE, 'api', C, c.CLES_SIGSTORE),
+        argumentsAttestation(PREFIXE, 'web', C, c.CLES_SIGSTORE),
+      ],
     )
     for (const x of attestations) assert.equal(x.env.GH_CONFIG_DIR, c.GH_DIR)
+    // The keys of Sigstore come from the file of root, never from Google (decision of 11/12/2026).
+    assert.equal(
+      valeursDuBloc(decouper(banc.source).bloc).CLES_SIGSTORE,
+      '/etc/waiggle-deploy/trusted_root.jsonl',
+    )
   })
 
   it('calls ssh with the root key, IdentitiesOnly, StrictHostKeyChecking=yes and BatchMode, and no option from the caller', async () => {
@@ -608,7 +679,7 @@ describe('waiggle-deployer', { skip: !linux && raisonDuSaut }, () => {
         assert.deepEqual(Object.keys(installe).sort(), Object.keys(BLOC_VPS_DEV).sort())
       // Outside the block, no program is called by its bare name (A3.5).
       const nu =
-        /(^|[;&|({]\s*|\$\(\s*|\b(then|do|else|if|while|until|!)\s+)(git|gh|ssh|curl|systemd-run|flock|timeout|id|node|docker|logger|setsid|tail|env|sudo|cat|rm|mkdir|chmod|chown|date|sed|grep|awk|sort|wc|head|cut|tr|mktemp|install|ls|mv|cp|sleep)(\s|$)/
+        /(^|[;&|({]\s*|\$\(\s*|\b(then|do|else|if|while|until|!)\s+)(git|gh|ssh|curl|systemd-run|flock|timeout|id|node|docker|logger|setsid|tail|env|sudo|cat|rm|mkdir|chmod|chown|date|sed|grep|awk|sort|wc|head|cut|tr|mktemp|install|ls|mv|cp|sleep|stat|jq)(\s|$)/
       for (const l of horsDuBloc(banc.source)) assert.doesNotMatch(l, nu, `${script}: ${l}`)
     }
   })

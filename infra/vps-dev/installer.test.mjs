@@ -1,4 +1,4 @@
-// Test of infra/vps-dev/installer.sh (infra/vps-dev/contrat.md, A8, A10), run by
+// Test of infra/vps-dev/installer.sh (infra/vps-dev/contrat.md, A8, A10, A12), run by
 // `node --test infra/vps-dev/*.test.mjs infra/production/*.test.mjs` in the CI (A9).
 // The bench (infra/faux-programmes.mjs) relocates every path of the script's block of paths under
 // a temporary root (`/usr/local/sbin` becomes `<racine>/usr/local/sbin`), fakes id and chown (the
@@ -13,11 +13,19 @@ import { creerBanc, creerOrigine, linux, raisonDuSaut } from '../faux-programmes
 const INSTALLER = 'infra/vps-dev/installer.sh'
 const DEPOT_DE_ROOT = '/srv/waiggle-deploy/depot.git'
 
-/** The three files A8 names, and where they go. */
+/**
+ * The files A8 names, and where they go. Since 11/12/2026, also the daily refresh of Sigstore's
+ * keys (A12): its script, its systemd unit and timer, and the pinned root it starts from. The keys
+ * file itself is never installed: only waiggle-sigstore writes it.
+ */
 const NOMMES = {
   'infra/vps-dev/waiggle-deployer': ['/usr/local/sbin/waiggle-deployer', 0o755],
   'infra/vps-dev/waiggle-retour': ['/usr/local/sbin/waiggle-retour', 0o755],
+  'infra/vps-dev/waiggle-sigstore': ['/usr/local/sbin/waiggle-sigstore', 0o755],
   'infra/vps-dev/waiggle-deploy.logrotate': ['/etc/logrotate.d/waiggle-deploy', 0o644],
+  'infra/vps-dev/waiggle-sigstore.service': ['/etc/systemd/system/waiggle-sigstore.service', 0o644],
+  'infra/vps-dev/waiggle-sigstore.timer': ['/etc/systemd/system/waiggle-sigstore.timer', 0o644],
+  'infra/vps-dev/sigstore-root.json': ['/etc/waiggle-deploy/sigstore-root.json', 0o644],
 }
 
 const bancs = []
@@ -28,7 +36,11 @@ afterEach(() => {
 const version = (v) => ({
   'infra/vps-dev/waiggle-deployer': `#!/bin/bash -p\n# deployer ${v}\n`,
   'infra/vps-dev/waiggle-retour': `#!/bin/bash -p\n# retour ${v}\n`,
+  'infra/vps-dev/waiggle-sigstore': `#!/bin/bash -p\n# sigstore ${v}\n`,
   'infra/vps-dev/waiggle-deploy.logrotate': `/var/log/waiggle-deploy.log { weekly } # ${v}\n`,
+  'infra/vps-dev/waiggle-sigstore.service': `[Service]\n# ${v}\n`,
+  'infra/vps-dev/waiggle-sigstore.timer': `[Timer]\n# ${v}\n`,
+  'infra/vps-dev/sigstore-root.json': `{"signed":{"version":16},"v":"${v}"}`,
   'infra/vps-dev/installer.sh': `# installer ${v}\n`,
   'infra/vps-dev/installation.md': `not installed ${v}\n`,
   'infra/production/waiggle-deploy-force': `# not for vps-dev ${v}\n`,
@@ -114,6 +126,13 @@ describe('installer.sh', { skip: !linux && raisonDuSaut }, () => {
     for (const d of ['/var/lib/waiggle-deploy', '/root/.config/waiggle-deploy']) {
       assert.equal(mode(a.banc.chemin(d)), 0o700, d)
     }
+    // Sigstore's directory: readable by gh's transient user, writable by root alone, root's.
+    const cles = a.banc.chemin('/etc/waiggle-deploy')
+    assert.equal(mode(cles), 0o755)
+    assert.ok(
+      a.banc.appels('chown').some((x) => x.args.at(-1) === cles && x.args.includes('root:root')),
+      '/etc/waiggle-deploy owned by root:root',
+    )
     // Read through git show at the commit, never from a working copy.
     const lus = a.banc
       .appels('git')

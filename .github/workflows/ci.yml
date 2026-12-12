@@ -77,7 +77,7 @@ jobs:
       # (guillemets oubliés, variables vides…). Il est déjà installé sur les machines de GitHub.
       # Les scripts du déploiement de nuit sont nommés un par un (infra/vps-dev/contrat.md, A9) :
       # un motif prendrait aussi leurs tests (.mjs) et le contrat.
-      - run: shellcheck -x infra/*.sh infra/server/*.sh infra/vps-dev/waiggle-deployer infra/vps-dev/waiggle-retour infra/vps-dev/installer.sh infra/production/waiggle-deploy-force
+      - run: shellcheck -x infra/*.sh infra/server/*.sh infra/vps-dev/waiggle-deployer infra/vps-dev/waiggle-retour infra/vps-dev/waiggle-sigstore infra/vps-dev/installer.sh infra/production/waiggle-deploy-force
       # Les tests du déploiement de nuit (faux gh, ssh, curl…, vrai git) ; Linux seulement.
       # R18 : et ceux de la compression à l'avance de l'appli web (infra/web/precompress.mjs).
       - run: node --test infra/vps-dev/*.test.mjs infra/production/*.test.mjs infra/web/*.test.mjs

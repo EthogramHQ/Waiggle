@@ -75,11 +75,38 @@ seulement :
 | --- | --- | --- |
 | `infra/vps-dev/waiggle-deployer` | `/usr/local/sbin/waiggle-deployer` | root:root 0755 |
 | `infra/vps-dev/waiggle-retour` | `/usr/local/sbin/waiggle-retour` | root:root 0755 |
+| `infra/vps-dev/waiggle-sigstore` | `/usr/local/sbin/waiggle-sigstore` | root:root 0755 |
 | `infra/vps-dev/waiggle-deploy.logrotate` | `/etc/logrotate.d/waiggle-deploy` | root:root 0644 |
+| `infra/vps-dev/waiggle-sigstore.service` | `/etc/systemd/system/waiggle-sigstore.service` | root:root 0644 |
+| `infra/vps-dev/waiggle-sigstore.timer` | `/etc/systemd/system/waiggle-sigstore.timer` | root:root 0644 |
+| `infra/vps-dev/sigstore-root.json` | `/etc/waiggle-deploy/sigstore-root.json` | root:root 0644 |
 
 Chaque fichier posé est relu et comparé au commit ; une différence le retire et arrête tout. Il
-crée aussi `/var/lib/waiggle-deploy` et `/root/.config/waiggle-deploy` (0700) s'ils manquent. Il
-ne touche ni au `sudoers`, ni aux clés, ni au jeton, ni au sujet ntfy, ni à `known_hosts`.
+crée aussi `/var/lib/waiggle-deploy` et `/root/.config/waiggle-deploy` (0700) s'ils manquent, et
+remet `/etc/waiggle-deploy` à root:root 0755. Il ne touche ni au `sudoers`, ni aux clés, ni au
+jeton, ni au sujet ntfy, ni à `known_hosts`.
+
+## Les clés de Sigstore, après chaque installation (contrat, A12)
+
+`waiggle-deployer` vérifie les attestations avec les clés de Sigstore que root garde dans
+`/etc/waiggle-deploy/trusted_root.jsonl`. Depuis décembre 2026, Google, qui héberge la copie
+habituelle de ces clés, refuse vps-dev : `waiggle-sigstore` les rebâtit chaque jour depuis la copie
+de GitHub, à partir de la racine épinglée dans le dépôt. Sous `admin` :
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now waiggle-sigstore.timer
+sudo systemctl start waiggle-sigstore.service
+sudo ls -l /etc/waiggle-deploy
+```
+
+`trusted_root.jsonl` doit être là, à root, en 0644, daté d'aujourd'hui. Sinon :
+`sudo journalctl -u waiggle-sigstore -n 20`. Tant qu'il manque, ou s'il a plus de 14 jours,
+`waiggle-deployer` refuse (raison `cles-sigstore`). Au-delà de 3 jours sans rafraîchissement, ntfy
+prévient une fois par jour.
+
+La racine épinglée expire le 22/04/2027 : avant, une PR remplace `infra/vps-dev/sigstore-root.json`
+par la racine suivante de `sigstore/root-signing`, puis une nouvelle installation.
 
 ## Les gestes de Louis après la première installation, dans l'ordre
 
