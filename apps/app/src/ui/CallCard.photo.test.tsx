@@ -28,6 +28,7 @@ const DESCRIPTION = 'La fusée sur son pas de tir'
 const AT = '2026-11-01T09:00:00.000Z'
 const CALL = 'Essayez sur https://exemple.fr/un-chemin-tres-long-sans-aucune-espace-qui-deborderait'
 
+type Source = { uri?: string } | null | undefined
 type Host = { props: Record<string, unknown>; children: ReadonlyArray<Host | string> }
 const hostsOf = (node: Host): Host[] => [
   node,
@@ -36,7 +37,7 @@ const hostsOf = (node: Host): Host[] => [
 const imagesOf = () =>
   hostsOf(screen.root as unknown as Host).filter(
     (node) =>
-      JSON.stringify(node.props.source ?? null).includes(URI) &&
+      [node.props.source].flat().some((source) => (source as Source)?.uri === URI) &&
       node.props.cachePolicy !== undefined,
   )
 const open = () =>

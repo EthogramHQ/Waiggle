@@ -274,7 +274,9 @@ describe('MessageBubble', () => {
     await renderWithProviders(bubble({ capture: capture(text.captureName(INES)) }))
 
     const images = all().filter((node) =>
-      JSON.stringify(node.props.source ?? null).includes(CAPTURE_URI),
+      [node.props.source]
+        .flat()
+        .some((source) => (source as { uri?: string } | null | undefined)?.uri === CAPTURE_URI),
     )
     // Témoin : la capture est dessinée.
     expect(images.length).toBeGreaterThan(0)

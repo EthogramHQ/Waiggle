@@ -14,6 +14,7 @@ const URI = 'https://api.example/v1/projects/p1/testers/media/m1'
 const NAME = 'Capture d’écran jointe au retour d’Inès Morel'
 const AT = '2026-11-01T09:00:00.000Z'
 
+type Source = { uri?: string } | null | undefined
 type Host = { props: Record<string, unknown>; children: ReadonlyArray<Host | string> }
 const hostsOf = (node: Host): Host[] => [
   node,
@@ -23,7 +24,7 @@ const hostsOf = (node: Host): Host[] => [
 const imagesOf = () =>
   hostsOf(screen.root as unknown as Host).filter(
     (node) =>
-      JSON.stringify(node.props.source ?? null).includes(URI) &&
+      [node.props.source].flat().some((source) => (source as Source)?.uri === URI) &&
       node.props.cachePolicy !== undefined,
   )
 

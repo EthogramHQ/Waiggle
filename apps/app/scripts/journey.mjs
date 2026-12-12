@@ -1728,7 +1728,7 @@ try {
     step('L’administrateur ouvre le retour dans « Éclaireuses » et le passe en « Corrigé »')
     await open(admin.page, `${appUrl}/moderation/scouts`)
     // La rangée se nomme par tout ce qu'elle montre (sorte, gravité, texte, auteur, statut).
-    await byRole(admin.page, 'button', new RegExp(scoutText.replace(/[()]/g, '\\$&')))
+    await byRole(admin.page, 'button', new RegExp(scoutText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
       .first()
       .click()
     await byRole(admin.page, 'radio', 'Corrigé').click()
