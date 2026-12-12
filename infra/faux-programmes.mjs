@@ -321,6 +321,18 @@ const envGit = (dossier) => ({
 })
 
 /**
+ * The body of every fake, the same for all: it reads its own name and its bench from its path, and
+ * the address of this module from `module.txt`. No value is ever written into code.
+ */
+const LANCEUR = `const { readFileSync } = require('node:fs')
+const { basename, dirname, join } = require('node:path')
+const banc = dirname(__dirname)
+import(readFileSync(join(banc, 'module.txt'), 'utf8')).then((m) =>
+  m.executerFaux(basename(__filename), banc),
+)
+`
+
+/**
  * Creates a bench for `script` (a path from the repository root, e.g. `infra/vps-dev/waiggle-deployer`).
  * The script is read first: while it does not exist, every test fails here with ENOENT and the
  * name of the missing script, which is the expected red.
@@ -337,12 +349,9 @@ export function creerBanc(script, { remplacements = {}, enPlus = [], aussi = [] 
   // do not run as root).
   const noms = [...FAUX, ...enPlus]
   if (enPlus.includes('git')) writeFileSync(join(dossier, 'vrai-git'), reel('git'))
+  writeFileSync(join(dossier, 'module.txt'), module)
   for (const nom of noms) {
-    ecrire(
-      join(bin, nom),
-      `#!${process.execPath}\nimport(${JSON.stringify(module)}).then((m) => m.executerFaux(${JSON.stringify(nom)}, ${JSON.stringify(dossier)}))\n`,
-      0o755,
-    )
+    ecrire(join(bin, nom), `#!${process.execPath}\n${LANCEUR}`, 0o755)
   }
   const origine = join(dossier, 'origine.git')
   const { texte, valeurs } = copieDeTest(source, {
