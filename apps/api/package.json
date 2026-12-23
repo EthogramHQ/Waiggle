@@ -23,7 +23,7 @@
     "@ruche/i18n": "workspace:*",
     "better-auth": "1.7.29",
     "drizzle-orm": "0.45.4",
-    "hono": "4.13.23",
+    "hono": "4.13.26",
     "nodemailer": "10.6.3",
     "pg-boss": "12.41.0",
     "sharp": "0.35.6",
